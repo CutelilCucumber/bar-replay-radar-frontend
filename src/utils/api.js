@@ -1,6 +1,10 @@
 import { sessionCacheSet, findCachedMatch } from "./storage.js";
 
-const API_BASE_URL = "https://replay.briansonderen.com";
+// VITE_REPLAY_API_URL is an opt-in override for local backend testing (e.g.
+// http://localhost:3000). Deliberately NOT VITE_API_BASE_URL — that one still
+// points at the old Northflank host in some environments.
+const API_BASE_URL =
+  import.meta.env.VITE_REPLAY_API_URL || "https://replay.briansonderen.com";
 
 const LIST_FILTER_KEYS = [
   "limit",
@@ -103,6 +107,52 @@ export async function requestAnalysis(matchID) {
 
   const body = await safeJson(res);
   throw new Error(body?.error ?? `Unexpected response analyzing match ${matchID} (${res.status})`);
+}
+
+// ---------------------------------------------------------------------------
+// Micro Radar — per-unit plays
+// ---------------------------------------------------------------------------
+
+async function getJson(path, what) {
+  const res = await fetch(`${API_BASE_URL}${path}`);
+  if (!res.ok) {
+    const body = await safeJson(res);
+    throw new Error(body?.error ?? body?.message ?? `Failed to load ${what} (${res.status})`);
+  }
+  return res.json();
+}
+
+/**
+ * GET /units — { units: [{ defName, plays, bestDamage }], matchesIndexed, matchesPendingCommands }.
+ * standardOnly (default true server-side) excludes modded/eco-boost/extra-units/PvE games.
+ */
+export function listUnits({ standardOnly = true } = {}) {
+  return getJson(`/units?standardOnly=${standardOnly}`, "unit list");
+}
+
+/** GET /units/:defName/summary — aggregate stats across every indexed play of a unit type. */
+export function getUnitSummary(defName, { standardOnly = true } = {}) {
+  return getJson(
+    `/units/${encodeURIComponent(defName)}/summary?standardOnly=${standardOnly}`,
+    "unit summary",
+  );
+}
+
+/**
+ * GET /units/:defName/plays — individual units, each with its match headline.
+ * Undefined/null/"" params are dropped so the backend applies its defaults.
+ */
+export function listUnitPlays(defName, params = {}) {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") qs.set(key, String(value));
+  }
+  return getJson(`/units/${encodeURIComponent(defName)}/plays?${qs}`, "unit plays");
+}
+
+/** GET /matches/:id — one stored match in the same shape GET /matches returns. */
+export function getMatch(matchID) {
+  return getJson(`/matches/${encodeURIComponent(matchID)}`, "match");
 }
 
 /**

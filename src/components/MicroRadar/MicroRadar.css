@@ -1,0 +1,637 @@
+/* Micro Radar — per-unit plays. Three columns like the main layout:
+   unit picker | results | filters. Collapses to one column at the same
+   1024px breakpoint App.css uses. */
+.mr-grid {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr) 280px;
+  align-items: start;
+  gap: 20px;
+  padding: 0 20px 20px;
+  flex: 1;
+  font-family: "Exo 2", sans-serif;
+}
+
+.mr-picker,
+.mr-filters {
+  position: sticky;
+  top: var(--titlebar-h);
+  max-height: calc(100vh - var(--titlebar-h) - 20px);
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  font-family: "Share Tech Mono", monospace;
+}
+
+/* ---------------- unit picker ---------------- */
+.mr-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-muted);
+}
+.mr-faction-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+}
+.mr-faction-tab,
+.mr-sort-chip {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.mr-faction-tab:hover,
+.mr-sort-chip:hover {
+  color: var(--color-ink);
+  background: var(--color-panel2);
+}
+.mr-faction-tab.active,
+.mr-sort-chip.active {
+  border-color: var(--color-eco);
+  color: var(--color-eco);
+}
+.mr-faction-tab:focus-visible,
+.mr-sort-chip:focus-visible,
+.mr-unit-row:focus-visible,
+.mr-play-summary:focus-visible,
+.mr-action:focus-visible {
+  outline: 2px solid var(--color-eco);
+  outline-offset: 2px;
+}
+.mr-index-status {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  color: var(--color-faint);
+}
+.mr-unit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.mr-unit-list-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.mr-unit-row {
+  all: unset;
+  cursor: pointer;
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+.mr-unit-row:hover {
+  background: var(--color-panel2);
+}
+.mr-unit-row.active {
+  background: color-mix(in srgb, var(--color-eco) 14%, transparent);
+}
+.mr-unit-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: var(--color-bg);
+}
+.mr-unit-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mr-unit-name {
+  font-size: 13px;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mr-unit-def {
+  font-size: 10.5px;
+  color: var(--color-faint);
+}
+.mr-unit-count {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+/* ---------------- main column ---------------- */
+.mr-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mr-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 60px 24px;
+  color: var(--color-muted);
+  border: 1px dashed var(--color-line);
+  border-radius: 12px;
+}
+.mr-empty h2 {
+  color: var(--color-ink);
+}
+.mr-empty p {
+  max-width: 560px;
+  line-height: 1.6;
+  font-size: 14px;
+}
+
+.mr-unit-header {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 18px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.mr-unit-portrait {
+  width: 112px;
+  height: 112px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--color-bg);
+}
+.mr-unit-header-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mr-unit-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mr-unit-sub {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.mr-unit-sub code {
+  font-family: "JetBrains Mono", monospace;
+  color: var(--color-ink);
+}
+.mr-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px 14px;
+}
+.mr-header-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mr-header-stat-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-muted);
+}
+.mr-header-stat-value {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 15px;
+  color: var(--color-ink);
+}
+.mr-matchups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mr-matchup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.mr-matchup-label {
+  min-width: 70px;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+.mr-matchup-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 2px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+}
+.mr-matchup-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.mr-footnote {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-faint);
+}
+
+.mr-sortbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mr-results-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mr-results-count {
+  font-family: "Share Tech Mono", monospace;
+  color: var(--color-eco);
+  font-size: 13px;
+}
+
+/* ---------------- play cards ---------------- */
+.mr-play-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mr-play {
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.mr-play:hover,
+.mr-play.expanded {
+  border-color: color-mix(in srgb, var(--color-eco) 40%, var(--color-line));
+}
+.mr-play-summary {
+  all: unset;
+  cursor: pointer;
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 14px;
+  padding: 14px 16px 8px;
+  align-items: start;
+  color: var(--color-muted);
+}
+.mr-play-media {
+  position: relative;
+}
+.mr-play-thumb {
+  width: 76px;
+  height: 76px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--color-bg);
+}
+.mr-play-rank {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--color-ink);
+  font-family: "Share Tech Mono", monospace;
+  font-size: 12px;
+}
+.mr-play-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mr-play-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.mr-play-player {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 700;
+  font-size: 16px;
+}
+.mr-play-meta {
+  font-size: 12.5px;
+}
+
+.mr-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mr-timeline-labels {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+}
+.mr-timeline-labels strong {
+  color: var(--color-ink);
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 500;
+}
+.mr-died {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-combat);
+}
+.mr-survived {
+  color: var(--color-eco);
+}
+.mr-timeline-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-line);
+}
+.mr-timeline-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--color-eco);
+}
+
+.mr-play-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px 10px;
+}
+.mr-play-stat {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+.mr-play-stat.active {
+  border-color: color-mix(in srgb, var(--color-eco) 50%, transparent);
+  background: color-mix(in srgb, var(--color-eco) 8%, transparent);
+}
+.mr-play-stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.mr-play-stat-value {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13.5px;
+  color: var(--color-ink);
+}
+.mr-play-stat.active .mr-play-stat-value {
+  color: var(--color-eco);
+}
+.mr-play-match {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12.5px;
+}
+.mr-play-map {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.mr-play-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 12px 106px;
+}
+.mr-action {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-line);
+  font-family: "Share Tech Mono", monospace;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.mr-action:hover {
+  color: var(--color-ink);
+  background: var(--color-panel2);
+}
+
+.mr-play-detail {
+  border-top: 1px solid var(--color-line);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mr-detail-top {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.mr-detail-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.mr-detail-facts dt {
+  color: var(--color-muted);
+  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  padding-top: 2px;
+}
+.mr-detail-facts dd {
+  margin: 0;
+  color: var(--color-ink);
+}
+
+.mr-minimap {
+  margin: 0;
+}
+.mr-minimap-frame {
+  position: relative;
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--color-bg);
+  border: 1px solid var(--color-line);
+}
+.mr-minimap-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+.mr-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.mr-marker-built {
+  width: 12px;
+  height: 12px;
+  background: var(--color-eco);
+  border: 2px solid var(--color-bg);
+}
+.mr-marker-died {
+  width: 20px;
+  height: 20px;
+  background: var(--color-combat);
+  color: var(--color-bg);
+  border: 2px solid var(--color-bg);
+}
+.mr-minimap figcaption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+.mr-legend {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.mr-legend-built {
+  background: var(--color-eco);
+}
+.mr-legend-died {
+  background: var(--color-combat);
+  margin-left: 8px;
+}
+
+.mr-load-more {
+  align-self: center;
+}
+
+/* Loader icons across the app reference a `spin` animation that was never
+   defined; defining it once here makes them all actually rotate. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* ---------------- filters ---------------- */
+.mr-filters {
+  padding: 12px;
+  gap: 12px;
+  overflow-y: auto;
+}
+.mr-filters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 14px;
+}
+.mr-filters-head .filter-reset-button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.mr-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.mr-check input {
+  accent-color: var(--color-eco);
+}
+
+/* [BREAKPOINT: 1024px] — matches App.css */
+@media (max-width: 1023.98px) {
+  .mr-grid {
+    grid-template-columns: 1fr;
+  }
+  .mr-picker,
+  .mr-filters {
+    position: static;
+    max-height: none;
+  }
+  .mr-unit-list {
+    max-height: 260px;
+  }
+  .mr-filters {
+    order: -1;
+  }
+  .mr-picker {
+    order: -2;
+  }
+}
+
+@media (max-width: 600px) {
+  .mr-unit-header {
+    grid-template-columns: 64px 1fr;
+    padding: 12px;
+  }
+  .mr-unit-portrait {
+    width: 64px;
+    height: 64px;
+  }
+  .mr-play-summary {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 12px 12px 8px;
+  }
+  .mr-play-thumb {
+    width: 52px;
+    height: 52px;
+  }
+  .mr-play-actions {
+    padding: 0 12px 12px;
+  }
+  .mr-detail-top {
+    grid-template-columns: 1fr;
+  }
+}

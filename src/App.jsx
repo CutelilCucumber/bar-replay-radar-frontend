@@ -3,6 +3,7 @@ import { Loader2, RefreshCw, Search, ChevronLeft, SlidersHorizontal } from "luci
 import { MatchCard } from "./components/MatchCard/MatchCard.jsx";
 import { MatchLoad } from "./components/ui/MatchLoad.jsx";
 import { InfoSidebar } from "./components/InfoSideBar/InfoSideBar.jsx";
+import { MicroRadar } from "./components/MicroRadar/MicroRadar.jsx";
 import {
   MatchFilterSidebar,
   DEFAULT_FILTERS,
@@ -19,7 +20,10 @@ import {
 } from "./utils/storage.js";
 
 export default function App() {
-  const [mode, setMode] = useState("scan"); // "saved" | "scan" | "find"
+  // "saved" | "scan" | "find" | "micro". A ?unit= deep link opens Micro Radar.
+  const [mode, setMode] = useState(() =>
+    new URLSearchParams(window.location.search).has("unit") ? "micro" : "scan",
+  );
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [matches, setMatches] = useState([]);
   const [fetchedMatches, setFetchedMatches] = useState([]);
@@ -47,7 +51,9 @@ export default function App() {
   const [lookupLoading, setLookupLoading] = useState(false);
 
   useEffect(() => {
-    if (mode === "saved") {
+    if (mode === "micro") {
+      // Micro Radar manages its own data; leave the match list untouched.
+    } else if (mode === "saved") {
       setMatches(getSavedMatches());
     } else if (mode === "find") {
       setMatches(lookupResult?.status === "ready" ? [lookupResult.match] : []);
@@ -109,7 +115,9 @@ export default function App() {
       await preloadImages(imageUrls);
       setFetchedMatches(results);
       setResultTotal(total);
-      setMode("scan"); // otherwise the "saved" mode effect immediately overwrites these results
+      // otherwise the "saved" mode effect immediately overwrites these results.
+      // Never yank the user out of Micro Radar (this also runs once on page load).
+      setMode((m) => (m === "micro" ? m : "scan"));
     } catch (e) {
       setError(`${e.message}`);
     } finally {
@@ -201,7 +209,7 @@ export default function App() {
 
   const ModeSwitch = ({ value, onChange }) => (
     <div className="mode-switch">
-      {["saved", "scan", "find"].map((m) => (
+      {["saved", "scan", "find", "micro"].map((m) => (
         <button
           key={m}
           onClick={() => onChange(m)}
@@ -235,17 +243,29 @@ export default function App() {
         </header>
 
         <div className="mobile-control-bar">
-          <button className="info-sidebar-toggle" onClick={() => setInfoOpen(true)}>
-            <ChevronLeft size={14} />
-            Overview
-          </button>
+          {mode !== "micro" && (
+            <button className="info-sidebar-toggle" onClick={() => setInfoOpen(true)}>
+              <ChevronLeft size={14} />
+              Overview
+            </button>
+          )}
           <ModeSwitch value={mode} onChange={setMode} />
-          <button className="filter-sidebar-toggle" onClick={() => setFilterOpen(true)}>
-            <SlidersHorizontal size={14} />
-            Filters
-          </button>
+          {mode !== "micro" && (
+            <button className="filter-sidebar-toggle" onClick={() => setFilterOpen(true)}>
+              <SlidersHorizontal size={14} />
+              Filters
+            </button>
+          )}
         </div>
 
+        {mode === "micro" ? (
+          <>
+            <div className="micro-mode-switch">
+              <ModeSwitch value={mode} onChange={setMode} />
+            </div>
+            <MicroRadar />
+          </>
+        ) : (
         <div className="layout-grid">
           <InfoSidebar
             matches={filtered}
@@ -365,6 +385,7 @@ export default function App() {
             />
           </aside>
         </div>
+        )}
 
         <footer className="scoring-tooltip">
           a tool by{" "}

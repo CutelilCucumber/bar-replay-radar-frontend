@@ -157,6 +157,12 @@ a {
   top: var(--titlebar-h);
 }
 
+/* Mode switch above Micro Radar's own 3-column layout (desktop only — on
+   mobile the control bar already carries it). */
+.micro-mode-switch {
+  padding: 0 20px 14px;
+}
+
 /* [BREAKPOINT: 1024px] — must match the value in Filter.css and InfoSideBar.css.
    The upper bound is 1023.98px, not 1024px: those files pair this with a
    `min-width: 1024px` block, and at exactly 1024px both would match. The
@@ -172,7 +178,8 @@ a {
     padding: 0 20px;
   }
 
-  .main-column .mode-switch {
+  .main-column .mode-switch,
+  .micro-mode-switch {
     display: none;
   }
 
