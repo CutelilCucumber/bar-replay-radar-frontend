@@ -45,7 +45,7 @@ import (
 var widgetSource []byte
 
 const (
-	version        = "1.0.0"
+	version        = "1.0.1"
 	scheme         = "barradar"
 	replayAPI      = "https://api.bar-rts.com/replays/"
 	replayStorage  = "https://storage.uk.cloud.ovh.net/v1/AUTH_10286efc0d334efd917d476d7183232e/BAR/demos/"
@@ -60,18 +60,25 @@ var httpClient = &http.Client{Timeout: 10 * time.Minute}
 func main() {
 	args := os.Args[1:]
 	var err error
-	interactive := false
+	pause := false // keep the window open before exiting so the user can read it
+	stopLog := func() {}
 
 	switch {
 	case len(args) == 0:
-		// Double-clicked: install, then keep the window open so the user can read it.
-		interactive = true
+		// Double-clicked (Windows): install, then keep the console open.
+		pause = runtime.GOOS == "windows"
 		err = runInstall(nil)
 	case strings.HasPrefix(strings.ToLower(args[0]), scheme+":"):
-		// Launched by the OS link handler. Keep the console open only on failure.
+		// Launched by the OS link handler, in a console (Windows) or terminal window
+		// (Linux, Terminal=true). Everything is also logged, and the window stays open
+		// only on failure.
+		stopLog = startLinkLog()
 		err = runFromURL(args[0])
 		if err != nil {
-			interactive = true
+			pause = runtime.GOOS == "windows" || stdinIsTerminal()
+			if !pause {
+				notifyError(err.Error())
+			}
 		}
 	default:
 		switch args[0] {
@@ -96,12 +103,62 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "\nError:", err)
 	}
-	if interactive && runtime.GOOS == "windows" {
+	stopLog()
+	if pause {
+		if p := logPath(); p != "" && err != nil {
+			fmt.Println("\nFull log:", p)
+		}
 		fmt.Print("\nPress Enter to close...")
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 	if err != nil {
 		os.Exit(1)
+	}
+}
+
+func stdinIsTerminal() bool {
+	st, err := os.Stdin.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func logPath() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "replay-radar", "launcher.log")
+}
+
+// startLinkLog tees stdout/stderr (including pr-downloader's output) into
+// <cache>/replay-radar/launcher.log, so a link launch can be diagnosed afterwards.
+// The returned func flushes it and restores the original streams.
+func startLinkLog() func() {
+	p := logPath()
+	if p == "" || os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+		return func() {}
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	fmt.Fprintf(f, "%s micro-radar-launcher %s %s\n", time.Now().Format(time.RFC3339), version, strings.Join(os.Args[1:], " "))
+	r, w, err := os.Pipe()
+	if err != nil {
+		f.Close()
+		return func() {}
+	}
+	origOut, origErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = w, w
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.MultiWriter(origOut, f), r)
+		close(done)
+	}()
+	return func() {
+		w.Close()
+		<-done
+		os.Stdout, os.Stderr = origOut, origErr
+		f.Close()
 	}
 }
 
@@ -352,6 +409,90 @@ func runPrDownloader(prd, dataDir string, args ...string) error {
 	return cmd.Run()
 }
 
+// engineArchiveURL is the RecoilEngine release asset BAR's launcher installs
+// (BYAR-Chobby dist_cfg/config.json "resources").
+func engineArchiveURL(engineVersion string) string {
+	osName := "linux"
+	if runtime.GOOS == "windows" {
+		osName = "windows"
+	}
+	v := strings.ToLower(strings.TrimSpace(engineVersion))
+	return fmt.Sprintf("https://github.com/beyond-all-reason/RecoilEngine/releases/download/%s/recoil_%s_amd64-%s.7z", v, v, osName)
+}
+
+// find7z looks for 7-Zip: the copy bundled inside BAR's own install on Windows
+// (spring-launcher uses the 7zip-bin package), then whatever is on PATH.
+func find7z(dataDir string) string {
+	if runtime.GOOS == "windows" {
+		bundled := filepath.Join(filepath.Dir(dataDir), "resources", "app.asar.unpacked", "node_modules", "7zip-bin", "win", "x64", "7za.exe")
+		if fileExists(bundled) {
+			return bundled
+		}
+		for _, p := range []string{os.Getenv("ProgramFiles") + `\7-Zip\7z.exe`, os.Getenv("ProgramFiles(x86)") + `\7-Zip\7z.exe`} {
+			if fileExists(p) {
+				return p
+			}
+		}
+	}
+	for _, name := range []string{"7z", "7za", "7zz", "7zr"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func downloadEngine(dataDir, engineVersion string) (string, error) {
+	archiveURL := engineArchiveURL(engineVersion)
+	dest := filepath.Join(dataDir, "engine", "recoil_"+strings.ToLower(strings.TrimSpace(engineVersion)))
+	manual := fmt.Sprintf("download %s and extract it into %s, then try again", archiveURL, dest)
+
+	sevenZip := find7z(dataDir)
+	if sevenZip == "" {
+		return "", fmt.Errorf("engine %s isn't installed and no 7-Zip was found to unpack it. Install 7-Zip, or %s",
+			engineVersion, manual)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "engine"), 0o755); err != nil {
+		return "", err
+	}
+	archive := dest + ".7z.part"
+	res, err := httpGet(archiveURL)
+	if err != nil {
+		return "", fmt.Errorf("engine %s isn't available to download (%v); %s", engineVersion, err, manual)
+	}
+	f, err := os.Create(archive)
+	if err != nil {
+		res.Body.Close()
+		return "", err
+	}
+	n, err := io.Copy(f, res.Body)
+	res.Body.Close()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	defer os.Remove(archive)
+	if err != nil {
+		return "", fmt.Errorf("downloading engine: %w", err)
+	}
+	fmt.Printf("  downloaded %.1f MB, unpacking ...\n", float64(n)/1e6)
+
+	partial := dest + ".partial"
+	os.RemoveAll(partial)
+	cmd := exec.Command(sevenZip, "x", "-y", "-o"+partial, archive)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		os.RemoveAll(partial)
+		return "", fmt.Errorf("unpacking engine with %s: %v\n%s", sevenZip, err, out)
+	}
+	if !fileExists(filepath.Join(partial, springBinary(false))) {
+		os.RemoveAll(partial)
+		return "", fmt.Errorf("the engine archive didn't contain %s; %s", springBinary(false), manual)
+	}
+	if err := os.Rename(partial, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
 // ---------------------------------------------------------------------------
 // replay metadata + download
 // ---------------------------------------------------------------------------
@@ -527,6 +668,7 @@ type watchOpts struct {
 	label      string
 	noPause    bool
 	noDownload bool
+	noLaunch   bool // fetch replay + content and write the target, but don't start BAR
 	headless   bool // development: run spring-headless in the foreground
 }
 
@@ -559,6 +701,7 @@ func runWatch(args []string) error {
 	fs.StringVar(&o.label, "label", "", "banner text shown in game")
 	fs.BoolVar(&o.noPause, "no-pause", false, "keep playing on arrival instead of pausing")
 	fs.BoolVar(&o.noDownload, "no-download", false, "never run pr-downloader")
+	fs.BoolVar(&o.noLaunch, "no-launch", false, "only download the replay and its content (prefetch), don't start BAR")
 	fs.BoolVar(&o.headless, "headless", false, "run spring-headless in the foreground (testing)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -639,12 +782,21 @@ func watch(o watchOpts) error {
 	}
 
 	engineDir := findEngine(dataDir, meta.EngineVersion)
+	if engineDir == "" {
+		// BAR's CDN doesn't serve engines through pr-downloader, and BAR's lobby
+		// doesn't fetch old engines for replays either; get the release archive
+		// BAR's launcher installs from (RecoilEngine on GitHub).
+		fmt.Printf("Engine %s isn't installed, downloading it ...\n", meta.EngineVersion)
+		dir, err := downloadEngine(dataDir, meta.EngineVersion)
+		if err != nil {
+			return err
+		}
+		engineDir = dir
+	}
+
 	prd := findPrDownloader(dataDir)
 	if !o.noDownload {
 		var dl []string
-		if engineDir == "" {
-			dl = append(dl, "--download-engine", "recoil_"+meta.EngineVersion)
-		}
 		if !gameInstalled(dataDir, meta.GameVersion) {
 			dl = append(dl, "--download-game", meta.GameVersion)
 		}
@@ -653,21 +805,14 @@ func watch(o watchOpts) error {
 		}
 		if len(dl) > 0 {
 			if prd == "" {
-				fmt.Println("  (pr-downloader not found, so missing content can't be fetched automatically)")
+				fmt.Println("  (pr-downloader not found, so missing game/map content can't be fetched automatically)")
 			} else {
-				fmt.Println("Fetching missing content ...")
+				fmt.Println("Fetching missing content (the first replay of a new game version is ~2 GB) ...")
 				if err := runPrDownloader(prd, dataDir, dl...); err != nil {
 					fmt.Println("  pr-downloader reported a problem:", err)
 				}
-				if engineDir == "" {
-					engineDir = findEngine(dataDir, meta.EngineVersion)
-				}
 			}
 		}
-	}
-	if engineDir == "" {
-		return fmt.Errorf("engine %s isn't installed. Open this replay once from BAR's Replays tab "+
-			"(BAR downloads old engines for you), then try again", meta.EngineVersion)
 	}
 
 	widgetPath, err := installWidget(dataDir)
@@ -692,6 +837,11 @@ func watch(o watchOpts) error {
 		return fmt.Errorf("writing target: %w", err)
 	}
 	fmt.Printf("Widget: %s\nTarget: unit #%d at %s (frame %d) -> %s\n", widgetPath, o.unitID, clock(frame), frame, targetPath)
+
+	if o.noLaunch {
+		fmt.Println("Everything is downloaded (--no-launch, not starting BAR).")
+		return nil
+	}
 
 	bin := filepath.Join(engineDir, springBinary(o.headless))
 	cmdArgs := []string{"--write-dir", dataDir, "--isolation", demoPath}

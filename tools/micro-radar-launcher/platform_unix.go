@@ -57,7 +57,7 @@ Type=Application
 Name=Replay Radar Micro Radar launcher
 Comment=Opens Beyond All Reason replays at a Micro Radar unit
 Exec="%s" %%u
-Terminal=false
+Terminal=true
 NoDisplay=true
 MimeType=x-scheme-handler/%s;
 `, exe, scheme)
@@ -73,6 +73,11 @@ MimeType=x-scheme-handler/%s;
 
 func unregisterScheme() error {
 	return os.Remove(filepath.Join(applicationsDir(), desktopFile))
+}
+
+// notifyError surfaces a failure when there's no terminal to show it in.
+func notifyError(msg string) {
+	_ = exec.Command("notify-send", "-a", "Micro Radar", "Micro Radar launcher", msg).Run()
 }
 
 // detach starts BAR in its own session so it outlives this process.

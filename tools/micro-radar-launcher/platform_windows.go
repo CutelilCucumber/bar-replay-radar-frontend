@@ -67,6 +67,10 @@ type regError struct {
 
 func (e *regError) Error() string { return e.err.Error() + ": " + e.out }
 
+// notifyError: link launches on Windows always have a console, which stays open on
+// errors, so there's nothing extra to do.
+func notifyError(string) {}
+
 // detach starts BAR without tying it to this console window.
 func detach(cmd *exec.Cmd) {
 	const createNewProcessGroup = 0x00000200

@@ -22,8 +22,12 @@ If your BAR folder isn't found, pass it explicitly — it's the folder containin
 micro-radar-launcher install --data "D:\Games\Beyond-All-Reason\data"
 ```
 
-Other commands: `watch` (same as a link, from a terminal), `where` (show what was
-detected), `uninstall`.
+Other commands: `watch` (same as a link, from a terminal; `--no-launch` only downloads
+the replay and its content), `where` (show what was detected), `uninstall`.
+
+Link launches show their progress in a console (Windows) or terminal window (Linux),
+which stays open if something fails. The last run is also logged to
+`%LOCALAPPDATA%\replay-radar\launcher.log` / `~/.cache/replay-radar/launcher.log`.
 
 ## What happens on a click
 
@@ -31,7 +35,8 @@ detected), `uninstall`.
 |---|---|
 | Replay info | `https://api.bar-rts.com/replays/<id>` → file name, engine, game version, map |
 | Replay file | BAR's public replay storage → `<data>/demos/` (skipped if already there) |
-| Engine/game/map | BAR's bundled `pr-downloader` with BAR's CDN settings (same as BAR's launcher), only for what's missing |
+| Engine | if the replay's engine isn't installed: the RecoilEngine GitHub release archive BAR's launcher uses, unpacked with 7-Zip (BAR's bundled copy on Windows, `7z` on Linux) |
+| Game/map | BAR's bundled `pr-downloader` with BAR's CDN settings (same as BAR's launcher), only for what's missing. The first replay of a new game version is ~2 GB |
 | Target | `<data>/LuaUI/Config/micro_radar_target.lua`: unit id, frame, one-time token |
 | Launch | `<data>/engine/recoil_<ver>/spring --write-dir <data> --isolation <demo>`, identical to BAR's launcher |
 
