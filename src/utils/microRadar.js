@@ -116,6 +116,42 @@ export function gamemodeLabel(gamemode) {
 // downloading the replay, launching BAR, and jumping/locking the camera to the unit.
 export const LAUNCHER_RELEASES_URL =
   "https://github.com/CutelilCucumber/bar-replay-radar-frontend/releases/latest";
+export const LAUNCHER_DOWNLOADS = {
+  windows: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher.exe`,
+  linux: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher-linux-amd64`,
+};
+
+// Browsers can't tell whether a custom-scheme handler is installed; an unhandled
+// barradar:// link just produces an OS error ("no apps installed that can open
+// this link"). So until the user confirms the launcher is set up on this browser's
+// computer, "Watch in BAR" shows setup instructions instead of firing the link.
+const LAUNCHER_READY_KEY = "microRadar.launcherReady";
+
+export function isLauncherReady() {
+  try {
+    return localStorage.getItem(LAUNCHER_READY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setLauncherReady(ready) {
+  try {
+    if (ready) localStorage.setItem(LAUNCHER_READY_KEY, "1");
+    else localStorage.removeItem(LAUNCHER_READY_KEY);
+  } catch {
+    // storage unavailable (private mode): the dialog will just show again next time
+  }
+}
+
+/** "windows" | "linux" | "mac" | "mobile" — for picking the right download. */
+export function detectPlatform() {
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return "mobile";
+  if (/Windows/i.test(ua)) return "windows";
+  if (/Mac OS X|Macintosh/i.test(ua)) return "mac";
+  return "linux";
+}
 
 /** barradar://watch link for one play — opened by the locally installed launcher. */
 export function barLaunchUrl(play) {

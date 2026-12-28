@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -12,15 +12,20 @@ import {
   RotateCcw,
   Search,
   Skull,
+  X,
 } from "lucide-react";
 import { getMatch, getUnitSummary, listUnitPlays, listUnits } from "../../utils/api.js";
 import { getMapImageUrl, getUnitImageUrl } from "../../utils/mapImages.js";
 import {
   DEFAULT_MICRO_FILTERS,
   FACTION_FILTERS,
+  LAUNCHER_DOWNLOADS,
   LAUNCHER_RELEASES_URL,
   SORTS,
   barLaunchUrl,
+  detectPlatform,
+  isLauncherReady,
+  setLauncherReady,
   factionOf,
   fmtDuration,
   fmtInt,
@@ -117,6 +122,8 @@ export function MicroRadar() {
   const summary =
     summaryResult.key === `${selected}:${debouncedFilters.standardOnly}` ? summaryResult.data : null;
   const expandedId = expanded.key === requestKey ? expanded.id : null;
+  // barradar:// link waiting on the launcher setup dialog (null = closed)
+  const [pendingLaunch, setPendingLaunch] = useState(null);
 
   const { standardOnly } = debouncedFilters;
 
@@ -261,6 +268,7 @@ export function MicroRadar() {
                     play={p}
                     rank={i + 1}
                     sortKey={filters.sortBy}
+                    onNeedLauncher={setPendingLaunch}
                     expanded={expandedId === p.id}
                     onToggle={() =>
                       setExpanded({ key: requestKey, id: expandedId === p.id ? null : p.id })
@@ -280,7 +288,117 @@ export function MicroRadar() {
         )}
       </div>
 
-      <MicroFilters filters={filters} onChange={setFilters} />
+      <MicroFilters filters={filters} onChange={setFilters} onShowLauncherSetup={() => setPendingLaunch("")} />
+
+      {pendingLaunch !== null && (
+        <LauncherDialog launchUrl={pendingLaunch} onClose={() => setPendingLaunch(null)} />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// "Watch in BAR" setup dialog
+// ---------------------------------------------------------------------------
+
+function LauncherDialog({ launchUrl, onClose }) {
+  const platform = detectPlatform();
+  const openRef = useRef(null);
+
+  useEffect(() => {
+    openRef.current?.focus();
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function openInBar() {
+    setLauncherReady(true);
+    onClose();
+    if (launchUrl) window.location.href = launchUrl;
+  }
+
+  const downloads = [
+    { key: "windows", label: "Windows (.exe)", href: LAUNCHER_DOWNLOADS.windows },
+    { key: "linux", label: "Linux", href: LAUNCHER_DOWNLOADS.linux },
+  ].sort((a, b) => (b.key === platform) - (a.key === platform));
+
+  return (
+    <div className="mr-dialog-scrim" onClick={onClose}>
+      <div
+        className="mr-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mr-dialog-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button className="mr-dialog-close" onClick={onClose} aria-label="Close">
+          <X size={16} />
+        </button>
+        <h3 id="mr-dialog-title">
+          <MonitorPlay size={16} /> Watch in BAR
+        </h3>
+
+        {platform === "mobile" ? (
+          <p>
+            This opens the replay in Beyond All Reason, so it only works on the computer
+            you play BAR on. Open this page there.
+          </p>
+        ) : (
+          <>
+            <p>
+              This opens the replay in Beyond All Reason <strong>on this computer</strong>,
+              fast-forwarded to the unit with the camera locked on. It needs BAR installed
+              here, plus the Micro Radar launcher (one-time setup):
+            </p>
+            <ol className="mr-dialog-steps">
+              <li>
+                Download the launcher:
+                <span className="mr-dialog-downloads">
+                  {downloads.map((d, i) => (
+                    <a
+                      key={d.key}
+                      href={d.href}
+                      className={`mr-action${i === 0 && platform !== "mac" ? " mr-action-primary" : ""}`}
+                    >
+                      {d.label}
+                    </a>
+                  ))}
+                </span>
+              </li>
+              <li>
+                Run it once. On Windows just double-click it; if SmartScreen warns, choose{" "}
+                <em>More info → Run anyway</em>. On Linux: <code>chmod +x</code> it, then run it
+                with <code>install</code>.
+              </li>
+              <li>Come back here and press Open in BAR.</li>
+            </ol>
+            {platform === "mac" && (
+              <p className="mr-dialog-note">There's no macOS build of the launcher yet.</p>
+            )}
+            <p className="mr-dialog-note">
+              If your system says no app can open the link, the launcher isn't installed on
+              this computer yet. Details and checksums are on the{" "}
+              <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
+                release page
+              </a>
+              .
+            </p>
+          </>
+        )}
+
+        <div className="mr-dialog-actions">
+          <button className="filter-reset-button" onClick={onClose}>
+            Cancel
+          </button>
+          {platform !== "mobile" && (
+            <button ref={openRef} className="scan-button" onClick={openInBar}>
+              <MonitorPlay size={14} />
+              {launchUrl ? "Open in BAR" : "Launcher is installed"}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -473,7 +591,7 @@ const PLAY_STATS = [
   { key: "distance", label: "Distance", fmt: (p) => (p.distance == null ? "—" : fmtInt(p.distance)) },
 ];
 
-function PlayCard({ play, rank, sortKey, expanded, onToggle }) {
+function PlayCard({ play, rank, sortKey, expanded, onToggle, onNeedLauncher }) {
   const m = play.match ?? {};
   const color = play.color ?? (play.allyTeam === "A" ? "var(--color-close)" : "var(--color-combat)");
   const [copied, setCopied] = useState(false);
@@ -536,7 +654,13 @@ function PlayCard({ play, rank, sortKey, expanded, onToggle }) {
         <a
           className="mr-action mr-action-primary"
           href={barLaunchUrl(play)}
-          title="Open this replay in Beyond All Reason, fast-forwarded to this unit with the camera locked on (needs the Micro Radar launcher, see the filters panel)"
+          onClick={(e) => {
+            if (!isLauncherReady()) {
+              e.preventDefault();
+              onNeedLauncher(barLaunchUrl(play));
+            }
+          }}
+          title="Open this replay in Beyond All Reason, fast-forwarded to this unit with the camera locked on (needs the Micro Radar launcher)"
         >
           <MonitorPlay size={13} /> Watch in BAR
         </a>
@@ -716,7 +840,7 @@ function boolFromSelect(raw) {
   return raw === "" ? undefined : raw === "true";
 }
 
-function MicroFilters({ filters, onChange }) {
+function MicroFilters({ filters, onChange, onShowLauncherSetup }) {
   const set = (key, value) => onChange({ ...filters, [key]: value });
   return (
     <aside className="mr-filters">
@@ -873,6 +997,15 @@ function MicroFilters({ filters, onChange }) {
           Fast-forwarding simulates the whole game up to that point, so late units in
           big games can take a few minutes to reach.
         </p>
+        <button
+          className="mr-link-button"
+          onClick={() => {
+            setLauncherReady(false);
+            onShowLauncherSetup();
+          }}
+        >
+          Show setup steps
+        </button>
       </section>
     </aside>
   );
