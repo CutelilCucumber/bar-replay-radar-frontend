@@ -1,0 +1,60 @@
+# Micro Radar launcher + BAR widget
+
+Backs the **Watch in BAR** button on Micro Radar plays: one click downloads the replay,
+opens it in Beyond All Reason, fast-forwards to the unit and locks the camera onto it.
+
+## For users
+
+1. Download `micro-radar-launcher.exe` (Windows) or `micro-radar-launcher-linux-amd64`
+   from the latest release.
+2. Run it once (double-click on Windows; `./micro-radar-launcher-linux-amd64 install` on Linux).
+   It finds your BAR folder, installs the **Micro Radar Jump** widget, and registers
+   `barradar://` links. It copies itself to `%LOCALAPPDATA%\ReplayRadar\` / `~/.local/bin/`,
+   so the download can be deleted afterwards.
+3. Click **Watch in BAR** on any play. Your browser asks once whether to open the launcher.
+
+Windows SmartScreen may warn about an unsigned download: *More info → Run anyway*.
+
+If your BAR folder isn't found, pass it explicitly — it's the folder containing `engine/`,
+`maps/` and `demos/`:
+
+```
+micro-radar-launcher install --data "D:\Games\Beyond-All-Reason\data"
+```
+
+Other commands: `watch` (same as a link, from a terminal), `where` (show what was
+detected), `uninstall`.
+
+## What happens on a click
+
+| Step | How |
+|---|---|
+| Replay info | `https://api.bar-rts.com/replays/<id>` → file name, engine, game version, map |
+| Replay file | BAR's public replay storage → `<data>/demos/` (skipped if already there) |
+| Engine/game/map | BAR's bundled `pr-downloader` with BAR's CDN settings (same as BAR's launcher), only for what's missing |
+| Target | `<data>/LuaUI/Config/micro_radar_target.lua`: unit id, frame, one-time token |
+| Launch | `<data>/engine/recoil_<ver>/spring --write-dir <data> --isolation <demo>`, identical to BAR's launcher |
+
+In game, the widget (`micro_radar_jump.lua`) checks the replay is the one requested,
+sends `skip f<frame>` (the engine simulates up to that frame without drawing), then
+selects the unit, runs `track on <unitID>`, centres the camera and pauses. Selecting the
+unit also makes BAR's *Spectate Selected* widget switch to that player's view. Each target
+is used once, so opening the same replay later from BAR's replay list plays normally.
+
+**Fast-forwarding isn't instant.** BAR replays have no keyframes, so the engine simulates
+every frame up to the target. Early-game units take seconds; a unit 25 minutes into a
+16-player game can take several minutes, depending on your CPU.
+
+The jump lands 5 seconds before the unit rolls out (`lead=` in the link changes that).
+Unit IDs are deterministic in replays, so the ID Replay Radar got from gex is the same unit.
+
+## Developing
+
+```
+./build.sh          # vet, test, build dist/ for Windows + Linux
+go test ./...
+```
+
+`--headless` on `watch` runs `spring-headless` in the foreground. It was used to verify the
+whole chain against real replays (download → content → skip → track). It needs ~5 GB RAM
+for a large team game.

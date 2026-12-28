@@ -452,6 +452,45 @@
   color: var(--color-ink);
   background: var(--color-panel2);
 }
+.mr-action-primary {
+  border-color: color-mix(in srgb, var(--color-eco) 60%, transparent);
+  color: var(--color-eco);
+}
+.mr-action-primary:hover {
+  color: var(--color-bg);
+  background: var(--color-eco);
+}
+
+.mr-launcher-help {
+  border-top: 1px solid var(--color-line);
+  padding-top: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-muted);
+}
+.mr-launcher-help h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-eco);
+}
+.mr-launcher-help p {
+  margin: 0 0 6px;
+}
+.mr-launcher-help a {
+  color: var(--color-eco);
+  text-decoration: underline;
+}
+.mr-launcher-help strong {
+  color: var(--color-ink);
+}
+.mr-launcher-note {
+  color: var(--color-faint);
+}
 
 .mr-play-detail {
   border-top: 1px solid var(--color-line);

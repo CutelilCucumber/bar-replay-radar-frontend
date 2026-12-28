@@ -8,6 +8,7 @@ import {
   Crosshair,
   ExternalLink,
   Loader2,
+  MonitorPlay,
   RotateCcw,
   Search,
   Skull,
@@ -17,7 +18,9 @@ import { getMapImageUrl, getUnitImageUrl } from "../../utils/mapImages.js";
 import {
   DEFAULT_MICRO_FILTERS,
   FACTION_FILTERS,
+  LAUNCHER_RELEASES_URL,
   SORTS,
+  barLaunchUrl,
   factionOf,
   fmtDuration,
   fmtInt,
@@ -530,6 +533,13 @@ function PlayCard({ play, rank, sortKey, expanded, onToggle }) {
       </button>
 
       <div className="mr-play-actions">
+        <a
+          className="mr-action mr-action-primary"
+          href={barLaunchUrl(play)}
+          title="Open this replay in Beyond All Reason, fast-forwarded to this unit with the camera locked on (needs the Micro Radar launcher, see the filters panel)"
+        >
+          <MonitorPlay size={13} /> Watch in BAR
+        </a>
         <button className="mr-action" onClick={copyNotes} title="Copy shot notes for recording">
           <ClipboardCopy size={13} /> {copied ? "Copied!" : "Copy shot notes"}
         </button>
@@ -845,6 +855,25 @@ function MicroFilters({ filters, onChange }) {
           onChange={(e) => set("player", e.target.value || undefined)}
         />
       </label>
+
+      <section className="mr-launcher-help">
+        <h4>
+          <MonitorPlay size={13} /> Watch in BAR
+        </h4>
+        <p>
+          One-time setup: download the{" "}
+          <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
+            Micro Radar launcher
+          </a>{" "}
+          and run it once. After that, <strong>Watch in BAR</strong> downloads the replay,
+          opens it, fast-forwards to the unit and locks the camera on it, then pauses
+          so you can set up your shot.
+        </p>
+        <p className="mr-launcher-note">
+          Fast-forwarding simulates the whole game up to that point, so late units in
+          big games can take a few minutes to reach.
+        </p>
+      </section>
     </aside>
   );
 }

@@ -112,6 +112,23 @@ export function gamemodeLabel(gamemode) {
   return GAMEMODES[gamemode] ?? "Unknown";
 }
 
+// Micro Radar launcher (tools/micro-radar-launcher): handles barradar:// links by
+// downloading the replay, launching BAR, and jumping/locking the camera to the unit.
+export const LAUNCHER_RELEASES_URL =
+  "https://github.com/CutelilCucumber/gexGameFinder/releases/latest";
+
+/** barradar://watch link for one play — opened by the locally installed launcher. */
+export function barLaunchUrl(play) {
+  const q = new URLSearchParams({
+    match: play.matchId,
+    unit: String(play.unitId),
+    created: String(play.createdFrame),
+    completed: String(play.completedFrame),
+    label: `${unitName(play.defName)} #${play.unitId} (${play.playerName})`,
+  });
+  return `barradar://watch?${q}`;
+}
+
 /** Plain-text notes for the recording session — what to load and who to follow. */
 export function shotNotes(play) {
   const m = play.match ?? {};
