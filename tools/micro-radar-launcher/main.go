@@ -45,7 +45,7 @@ import (
 var widgetSource []byte
 
 const (
-	version        = "1.0.2"
+	version        = "1.0.3"
 	scheme         = "barradar"
 	replayAPI      = "https://api.bar-rts.com/replays/"
 	replayStorage  = "https://storage.uk.cloud.ovh.net/v1/AUTH_10286efc0d334efd917d476d7183232e/BAR/demos/"
@@ -90,6 +90,8 @@ func main() {
 			err = runWatch(args[1:])
 		case "where":
 			err = runWhere(args[1:])
+		case "logs":
+			err = runLogs(args[1:])
 		case "version", "--version", "-v":
 			fmt.Println("micro-radar-launcher", version)
 		case "help", "--help", "-h":
@@ -129,36 +131,55 @@ func logPath() string {
 	return filepath.Join(dir, "replay-radar", "launcher.log")
 }
 
-// startLinkLog tees stdout/stderr (including pr-downloader's output) into
-// <cache>/replay-radar/launcher.log, so a link launch can be diagnosed afterwards.
-// The returned func flushes it and restores the original streams.
+// startLinkLog tees stdout/stderr (including pr-downloader's output) into this run's
+// folder (runs/<time>/launcher.log) and <cache>/replay-radar/launcher.log, so a link
+// launch can be diagnosed afterwards. The returned func flushes it and restores the
+// original streams.
 func startLinkLog() func() {
-	p := logPath()
-	if p == "" || os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+	runDir = newRunDir()
+	paths := []string{logPath()}
+	if runDir != "" {
+		paths = append(paths, filepath.Join(runDir, "launcher.log"))
+	}
+	var files []io.Writer
+	var closers []*os.File
+	for _, p := range paths {
+		if p == "" || os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+			continue
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(f, "%s micro-radar-launcher %s %s\n", time.Now().Format(time.RFC3339), version, strings.Join(os.Args[1:], " "))
+		files = append(files, f)
+		closers = append(closers, f)
+	}
+	if len(files) == 0 {
 		return func() {}
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return func() {}
+	closeAll := func() {
+		for _, f := range closers {
+			f.Close()
+		}
 	}
-	fmt.Fprintf(f, "%s micro-radar-launcher %s %s\n", time.Now().Format(time.RFC3339), version, strings.Join(os.Args[1:], " "))
 	r, w, err := os.Pipe()
 	if err != nil {
-		f.Close()
+		closeAll()
 		return func() {}
 	}
 	origOut, origErr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = w, w
 	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(io.MultiWriter(origOut, f), r)
+		_, _ = io.Copy(io.MultiWriter(append([]io.Writer{origOut}, files...)...), r)
 		close(done)
 	}()
 	return func() {
 		w.Close()
 		<-done
 		os.Stdout, os.Stderr = origOut, origErr
-		f.Close()
+		closeAll()
 	}
 }
 
@@ -171,6 +192,7 @@ Usage:
   micro-radar-launcher watch --match ID --unit UNIT_ID (--frame F | --completed F [--created F])
                              [--lead SECONDS] [--label TEXT] [--no-pause] [--data DIR]
   micro-radar-launcher where [--data DIR]       show the BAR folders that were detected
+  micro-radar-launcher logs [--data DIR]        save the last BAR session's logs, list recent launches
   micro-radar-launcher "barradar://watch?match=...&unit=...&completed=..."
 
 The BAR data folder is auto-detected; override it with --data or the BAR_DATA_DIR
@@ -772,6 +794,16 @@ func watch(o watchOpts) error {
 		return err
 	}
 	fmt.Println("BAR data folder:", dataDir)
+	if runDir == "" {
+		runDir = newRunDir()
+	}
+	if runDir != "" {
+		fmt.Println("Diagnostics folder:", runDir)
+	}
+	if dir := collectSessionLogs(dataDir, runDir); dir != "" {
+		fmt.Println("Saved the previous BAR session's infolog/widget log into", dir)
+	}
+	printEnvironment()
 
 	fmt.Println("Looking up replay", o.matchID, "...")
 	meta, err := fetchReplayMeta(o.matchID)
@@ -782,12 +814,23 @@ func watch(o watchOpts) error {
 
 	demoPath := filepath.Join(dataDir, "demos", meta.FileName)
 	if fileExists(demoPath) {
-		fmt.Println("Replay already downloaded")
+		ok, report := checkDemo(demoPath, meta.FileName)
+		fmt.Println("Replay already downloaded:", report)
+		if !ok {
+			fmt.Println("The local replay looks damaged, downloading it again ...")
+			if err := downloadReplay(meta, demoPath); err != nil {
+				return err
+			}
+			_, report = checkDemo(demoPath, meta.FileName)
+			fmt.Println("  replay:", report)
+		}
 	} else {
 		fmt.Println("Downloading replay ...")
 		if err := downloadReplay(meta, demoPath); err != nil {
 			return err
 		}
+		_, report := checkDemo(demoPath, meta.FileName)
+		fmt.Println("  replay:", report)
 	}
 
 	engineDir := findEngine(dataDir, meta.EngineVersion)
@@ -847,6 +890,9 @@ func watch(o watchOpts) error {
 	if err != nil {
 		return fmt.Errorf("writing target: %w", err)
 	}
+	if runDir != "" {
+		_ = copyFile(targetPath, filepath.Join(runDir, "target.lua"))
+	}
 	fmt.Printf("Widget: %s\nTarget: unit #%d at %s (frame %d) -> %s\n", widgetPath, o.unitID, clock(frame), frame, targetPath)
 
 	if o.noLaunch {
@@ -865,7 +911,21 @@ func watch(o watchOpts) error {
 		return cmd.Run()
 	}
 	detach(cmd)
-	if err := cmd.Start(); err != nil {
+	// BAR's console output goes to this run's engine.log (infolog.txt gets overwritten
+	// by the next launch).
+	var engineLog *os.File
+	if runDir != "" {
+		if f, err := os.Create(filepath.Join(runDir, "engine.log")); err == nil {
+			engineLog = f
+			cmd.Stdout, cmd.Stderr = f, f
+			fmt.Println("BAR output:", f.Name())
+		}
+	}
+	err = cmd.Start()
+	if engineLog != nil {
+		engineLog.Close() // the engine has its own handle now
+	}
+	if err != nil {
 		return fmt.Errorf("starting BAR: %w", err)
 	}
 	_ = cmd.Process.Release()

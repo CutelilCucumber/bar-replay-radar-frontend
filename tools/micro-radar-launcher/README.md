@@ -23,11 +23,29 @@ micro-radar-launcher install --data "D:\Games\Beyond-All-Reason\data"
 ```
 
 Other commands: `watch` (same as a link, from a terminal; `--no-launch` only downloads
-the replay and its content), `where` (show what was detected), `uninstall`.
+the replay and its content), `where` (show what was detected), `logs` (see below),
+`uninstall`.
 
 Link launches show their progress in a console (Windows) or terminal window (Linux),
 which stays open if something fails. The last run is also logged to
 `%LOCALAPPDATA%\replay-radar\launcher.log` / `~/.cache/replay-radar/launcher.log`.
+
+### Diagnostics
+
+Each launch keeps its own folder (the last 20) under
+`~/.cache/replay-radar/runs/<date-time>/` (Windows: `%LOCALAPPDATA%\replay-radar\runs\`):
+
+| file | what |
+|---|---|
+| `launcher.log` | the launcher's steps, other BAR processes already running, free memory, and a check of the replay file (gzip intact, same size as the server's copy; a damaged one is downloaded again) |
+| `target.lua` | the jump target handed to the widget |
+| `engine.log` | BAR's console output for that session, including crash backtraces |
+| `infolog.txt`, `widget.log` | BAR's infolog and the widget's own log (`LuaUI/Config/micro_radar_log.txt`, flushed line by line so it survives a hang or a killed game). BAR overwrites these on every start, so they're saved into the folder on the **next** launch, or right away with `micro-radar-launcher logs` |
+
+The widget logs its version, the replay and target it saw, the skip it sent, a heartbeat
+with the game frame, speed, pause state and the demo server's frame every 3 s until it
+arrives (then every 30 s), and engine events (`GamePreload`, `GameStart`, `GamePaused`,
+`GameProgress`, `GameOver`).
 
 ## What happens on a click
 

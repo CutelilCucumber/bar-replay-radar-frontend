@@ -39,7 +39,12 @@ function widget:GetInfo()
 	}
 end
 
+local WIDGET_VERSION = "1.0.3"
 local TARGET_FILE = "LuaUI/Config/micro_radar_target.lua"
+-- Diagnostics: this session's log, flushed line by line so it survives a hang or a
+-- killed game (infolog.txt is buffered and overwritten on the next launch). The
+-- launcher copies it into its run folder on the next launch.
+local LOG_FILE = "LuaUI/Config/micro_radar_log.txt"
 local CONSUMED_KEY = "MicroRadarConsumedToken"
 local START_DELAY = 1.0 -- seconds after load before skipping, so the demo server is ready
 local RETRY_AFTER = 20 -- seconds without reaching the target before re-sending the skip once
@@ -74,8 +79,33 @@ local settings = { distance = 1.0, height = 1.0 }
 
 local chase -- active chase-cam state, or nil
 
+local logFile
+local serverFrame -- last GameProgress (demo server's frame), nil until the first one
+
+local function openLog()
+	if logFile or not (io and io.open) then
+		return
+	end
+	local ok, f = pcall(io.open, LOG_FILE, "w")
+	if ok and f then
+		logFile = f
+	end
+end
+
 local function log(msg)
 	spEcho("[Micro Radar] " .. msg)
+	if logFile then
+		pcall(function()
+			local wall = (os and os.date) and os.date("%H:%M:%S") or "--:--:--"
+			logFile:write(string.format("%s t=%7.2f f=%6d  %s\n", wall, clock, spGetGameFrame(), msg))
+			logFile:flush()
+		end)
+	end
+end
+
+local function speedInfo()
+	local userSpeed, speed, paused = Spring.GetGameSpeed()
+	return string.format("speed=%s/%s paused=%s server=%s", tostring(userSpeed), tostring(speed), tostring(paused), tostring(serverFrame))
 end
 
 local function showBanner(lines, seconds)
@@ -230,6 +260,27 @@ local function stopChase(reason)
 	end
 end
 
+-- The renderer draws a unit at mix(previous sim position, current sim position, t), with
+-- t = the draw frame's offset into the current sim frame (WorldObject::GetDrawPos). Sim
+-- positions only change 30 times a second, so a camera placed from Spring.GetUnitPosition
+-- steps while the drawn unit glides: fast units (planes) visibly jitter. And
+-- Spring.GetUnitViewPosition is no better from Update(), which runs before the engine
+-- refreshes draw positions. So the chase cam records the sim position every frame
+-- (GameFrame) and interpolates it itself, landing exactly where the unit is drawn.
+local function recordSimPos()
+	local x, y, z = midPos(chase.unitID)
+	if x then
+		chase.px, chase.py, chase.pz = chase.sx or x, chase.sy or y, chase.sz or z
+		chase.sx, chase.sy, chase.sz = x, y, z
+	end
+end
+
+local function drawPos()
+	local t = Spring.GetFrameTimeOffset() or 1
+	t = mathMin(mathMax(t, 0), 1)
+	return lerp(chase.px, chase.sx, t), lerp(chase.py, chase.sy, t), lerp(chase.pz, chase.sz, t)
+end
+
 local function startChase(unitID, quiet)
 	if not spValidUnitID(unitID) then
 		return false
@@ -238,15 +289,22 @@ local function startChase(unitID, quiet)
 	spSendCommands("track off") -- the engine tracker would fight our camera
 	local camState = Spring.GetCameraState() or {}
 	local ux, uy, uz = midPos(unitID)
+	if not ux then
+		return false
+	end
 	local fx, _, fz = Spring.GetUnitDirection(unitID)
 	local h = len3(fx or 0, 0, fz or 1)
 	chase = {
 		unitID = unitID,
 		prevMode = camState.mode,
 		fov = camState.fov,
-		-- start the smoothed values from the camera's current spot for a glide-in
-		cx = camState.px or ux, cy = camState.py or (uy + 300), cz = camState.pz or uz,
-		lx = ux, ly = uy, lz = uz,
+		sx = ux, sy = uy, sz = uz, -- current sim-frame position
+		px = ux, py = uy, pz = uz, -- previous sim-frame position
+		-- Camera and look point are kept as OFFSETS from the unit, so the camera moves
+		-- rigidly with it (no trailing, no jitter) and only turns/zooms are smoothed.
+		-- Start from the camera's current spot for a glide-in.
+		ox = (camState.px or ux) - ux, oy = (camState.py or (uy + 300)) - uy, oz = (camState.pz or uz) - uz,
+		lox = 0, loy = 0, loz = 0,
 		hx = (fx or 0) / h, hz = (fz or 1) / h,
 		why = "",
 		nextLog = 0,
@@ -263,14 +321,12 @@ local function updateChase(dt)
 		stopChase(unitLabel(unitID) .. " #" .. unitID .. " was destroyed")
 		return
 	end
-	local ux, uy, uz = midPos(unitID)
-	if not ux then
-		return -- not visible from the current spectator view
-	end
+	dt = mathMin(dt, 0.1) -- a hitch shouldn't turn into a jump
+	local ux, uy, uz = drawPos()
 	local radius = Spring.GetUnitRadius(unitID) or 20
 
-	-- what to face
-	local fx, fy, fz, why = pickFocus(unitID, ux, uy, uz, radius)
+	-- what to face (sim positions are fine here: this only steers the smoothed heading)
+	local fx, fy, fz, why = pickFocus(unitID, chase.sx, chase.sy, chase.sz, radius)
 	chase.why = why
 	local dx, dz = fx - ux, fz - uz
 	local d2 = mathSqrt(dx * dx + dz * dz)
@@ -284,23 +340,27 @@ local function updateChase(dt)
 		end
 	end
 
-	-- where the camera wants to be: behind the unit (relative to the heading), above it
+	-- wanted camera offset: behind the unit (relative to the heading), above it
 	local dist = mathMin(mathMax(radius * 6, 160), 900) * settings.distance
 	local height = mathMin(mathMax(radius * 3, 80), 600) * settings.height
-	local wx, wz = ux - chase.hx * dist, uz - chase.hz * dist
-	local wy = mathMax(uy + height, surfaceHeight(wx, wz) + 40)
+	local wox, woy, woz = -chase.hx * dist, height, -chase.hz * dist
 
-	-- what it looks at: between the unit and its focus, so both stay in frame
+	-- wanted look offset: between the unit and its focus, so both stay in frame
 	local fdx, fdy, fdz = fx - ux, fy - uy, fz - uz
 	local flen = len3(fdx, fdy, fdz)
 	local ahead = flen > 1 and mathMin(flen * 0.35, dist * 1.2) / flen or 0
-	local tx, ty, tz = ux + fdx * ahead, uy + fdy * ahead * 0.5 + radius * 0.5, uz + fdz * ahead
+	local wlx, wly, wlz = fdx * ahead, fdy * ahead * 0.5 + radius * 0.5, fdz * ahead
 
-	local ap, al = smoothing(6, dt), smoothing(5, dt)
-	chase.cx, chase.cy, chase.cz = lerp(chase.cx, wx, ap), lerp(chase.cy, wy, ap), lerp(chase.cz, wz, ap)
-	chase.lx, chase.ly, chase.lz = lerp(chase.lx, tx, al), lerp(chase.ly, ty, al), lerp(chase.lz, tz, al)
+	local ao, al = smoothing(6, dt), smoothing(5, dt)
+	chase.ox, chase.oy, chase.oz = lerp(chase.ox, wox, ao), lerp(chase.oy, woy, ao), lerp(chase.oz, woz, ao)
+	chase.lox, chase.loy, chase.loz = lerp(chase.lox, wlx, al), lerp(chase.loy, wly, al), lerp(chase.loz, wlz, al)
 
-	local vx, vy, vz = chase.lx - chase.cx, chase.ly - chase.cy, chase.lz - chase.cz
+	-- rigidly attached to the interpolated unit position; never below the terrain
+	local cx, cz = ux + chase.ox, uz + chase.oz
+	local cy = mathMax(uy + chase.oy, surfaceHeight(cx, cz) + 40)
+	local lx, ly, lz = ux + chase.lox, uy + chase.loy, uz + chase.loz
+
+	local vx, vy, vz = lx - cx, ly - cy, lz - cz
 	local vl = len3(vx, vy, vz)
 	if vl < 0.001 then
 		return
@@ -310,16 +370,17 @@ local function updateChase(dt)
 	-- first-person controller: position + direction (rotation per CCamera::GetRotFromDir)
 	Spring.SetCameraState({
 		mode = 0,
-		px = chase.cx, py = chase.cy, pz = chase.cz,
+		px = cx, py = cy, pz = cz,
 		dx = vx, dy = vy, dz = vz,
 		rx = mathAcos(vy), ry = mathAtan2(vx, -vz), rz = 0,
-		oldHeight = chase.cy - surfaceHeight(chase.cx, chase.cz),
+		oldHeight = cy - surfaceHeight(cx, cz),
 		fov = chase.fov,
 	}, 0)
 
 	if target and target.debug and clock >= chase.nextLog then
 		chase.nextLog = clock + 2
-		log(string.format("chase f=%d focus=%s cam=(%d,%d,%d) unit=(%d,%d,%d)", spGetGameFrame(), why, chase.cx, chase.cy, chase.cz, ux, uy, uz))
+		log(string.format("chase f=%d t=%.2f focus=%s cam=(%d,%d,%d) unit=(%d,%d,%d)", spGetGameFrame(),
+			Spring.GetFrameTimeOffset() or -1, why, cx, cy, cz, ux, uy, uz))
 	end
 end
 
@@ -385,12 +446,15 @@ end
 local function sendSkip()
 	-- `skip f<frame>` jumps to an absolute sim frame; the engine simulates without
 	-- drawing until it gets there (and starts the game if it's still in the pregame).
-	spSendCommands("skip f" .. math.max(1, math.floor(target.frame)))
+	local f = math.max(1, math.floor(target.frame))
+	log(string.format("sending skip f%d (%s)", f, speedInfo()))
+	spSendCommands("skip f" .. f)
 	skipSentAt = clock
 end
 
 local function arrive()
 	local unitID = target.unitID
+	log(string.format("arrived: unit #%d (%s) exists, %s", unitID, unitLabel(unitID), speedInfo()))
 	Spring.SelectUnitArray({ unitID })
 	if target.chase ~= false then
 		startChase(unitID, true)
@@ -415,8 +479,12 @@ end
 local function setupTarget()
 	local t = loadTarget()
 	if not t then
+		log("no target file, playing normally")
 		return
 	end
+	log(string.format("target: match=%s demo=%s unit=#%s frame=%s token=%s (last used token %s)",
+		tostring(t.gameID), tostring(t.demoFile), tostring(t.unitID), tostring(t.frame), tostring(t.token),
+		tostring(Spring.GetConfigString(CONSUMED_KEY, ""))))
 	if not isThisReplay(t) then
 		log(string.format("standing by: target is for %s, this replay is %s", tostring(t.demoFile), tostring(Game.demoPlayName)))
 		return
@@ -435,8 +503,14 @@ end
 ---------------------------------------------------------------------------------------
 
 function widget:Initialize()
+	openLog()
 	local isSpec = Spring.GetSpectatingState()
+	log(string.format("widget %s on engine %s, %s %s", WIDGET_VERSION, tostring(Engine and (Engine.versionFull or Engine.version)),
+		tostring(Game.gameName), tostring(Game.gameVersion)))
+	log(string.format("replay=%s spec=%s demo=%s gameID=%s map=%s log=%s", tostring(Spring.IsReplay()), tostring(isSpec),
+		tostring(Game.demoPlayName), tostring(Game.gameID), tostring(Game.mapName), logFile and LOG_FILE or "infolog only"))
 	if not Spring.IsReplay() and not isSpec then
+		log("not a replay and not spectating, unloading")
 		widgetHandler:RemoveWidget() -- camera tooling is for replays/spectating only
 		return
 	end
@@ -452,10 +526,59 @@ function widget:Initialize()
 end
 
 function widget:Shutdown()
-	stopChase()
+	log("shutdown (" .. speedInfo() .. ")")
+	pcall(stopChase)
 	widgetHandler:RemoveAction(CHASE_ACTION)
 	if keyBound then
 		spSendCommands("unbind " .. CHASE_KEY .. " " .. CHASE_ACTION)
+	end
+	if logFile then
+		pcall(logFile.close, logFile)
+		logFile = nil
+	end
+end
+
+local firstFrameSeen = false
+
+function widget:GameFrame(n)
+	if not firstFrameSeen then
+		firstFrameSeen = true
+		log("first sim frame " .. tostring(n) .. " (" .. speedInfo() .. ")")
+	end
+	if chase then
+		local ok, err = pcall(recordSimPos)
+		if not ok then
+			log("chase cam error (GameFrame): " .. tostring(err))
+			chase = nil
+		end
+	end
+end
+
+-- Game-state events, so a replay that never starts shows how far it got.
+function widget:GamePreload()
+	log("GamePreload (" .. speedInfo() .. ")")
+end
+
+function widget:GameStart()
+	log("GameStart (" .. speedInfo() .. ")")
+end
+
+function widget:GameID(gameID)
+	log("GameID " .. tostring(gameID))
+end
+
+function widget:GamePaused(playerID, paused)
+	log(string.format("GamePaused player=%s paused=%s", tostring(playerID), tostring(paused)))
+end
+
+function widget:GameOver()
+	log("GameOver (" .. speedInfo() .. ")")
+end
+
+function widget:GameProgress(serverFrameNum)
+	serverFrame = serverFrameNum
+	if state ~= "done" then
+		log("GameProgress server frame " .. tostring(serverFrameNum))
 	end
 end
 
@@ -488,8 +611,15 @@ function widget:ViewResize()
 	vsx, vsy = Spring.GetViewGeometry()
 end
 
+local nextBeat = 0
+
 function widget:Update(dt)
 	clock = clock + dt
+	if clock >= nextBeat then
+		-- every 3 s while jumping (and for the first 2 minutes), then every 30 s
+		nextBeat = clock + (((state and state ~= "done") or clock < 120) and 3 or 30)
+		log(string.format("heartbeat state=%s chase=%s %s", tostring(state), chase and tostring(chase.unitID) or "off", speedInfo()))
+	end
 
 	if state == "pending" then
 		if clock >= START_DELAY then
@@ -501,31 +631,39 @@ function widget:Update(dt)
 				sendSkip()
 				state = "skipping"
 			else
+				log("already at or past the target frame, no skip needed")
 				state = "waitingForUnit"
 				arrivedFrame = spGetGameFrame()
 			end
 		end
 	elseif state == "skipping" then
 		if spGetGameFrame() >= target.frame - 1 then
+			log(string.format("skip reached frame %d after %.1f s", spGetGameFrame(), clock - skipSentAt))
 			state = "waitingForUnit"
 			arrivedFrame = spGetGameFrame()
 		elseif not retried and clock - skipSentAt > RETRY_AFTER and spGetGameFrame() < 2 then
 			-- The very first skip can be swallowed if sent before the demo server is ready.
 			retried = true
-			log("skip didn't start, retrying")
+			log("skip didn't start after " .. RETRY_AFTER .. " s, retrying (" .. speedInfo() .. ")")
 			sendSkip()
 		end
 	elseif state == "waitingForUnit" then
 		if spValidUnitID(target.unitID) then
 			arrive()
 		elseif spGetGameFrame() - arrivedFrame > WAIT_FOR_UNIT then
+			log("unit #" .. target.unitID .. " not found " .. WAIT_FOR_UNIT .. " frames after arriving")
 			showBanner({ "Unit #" .. target.unitID .. " never appeared, it may have been built later than expected" })
 			state = "done"
 		end
 	end
 
 	if chase then
-		updateChase(dt)
+		local ok, err = pcall(updateChase, dt)
+		if not ok then
+			log("chase cam error: " .. tostring(err))
+			chase = nil
+			showBanner({ "Chase cam stopped after an error (details in LuaUI/Config/micro_radar_log.txt)" }, 8)
+		end
 	end
 	if bannerUntil and clock > bannerUntil then
 		bannerUntil = nil

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -83,4 +85,54 @@ func notifyError(msg string) {
 // detach starts BAR in its own session so it outlives this process.
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+// runningBAR lists BAR lobby / engine processes (Linux; empty elsewhere).
+func runningBAR() []string {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var out []string
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+		base := filepath.Base(args[0])
+		switch {
+		case base == "spring" || base == "spring-headless" || base == "spring-dedicated" || base == "recoil-main",
+			strings.Contains(args[0], "Beyond-All-Reason"):
+			cmd := strings.Join(args, " ")
+			if len(cmd) > 200 {
+				cmd = cmd[:200] + "..."
+			}
+			out = append(out, fmt.Sprintf("pid %d: %s", pid, cmd))
+		}
+	}
+	return out
+}
+
+func memoryInfo() string {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return ""
+	}
+	kv := map[string]int{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		var key string
+		var kb int
+		if n, _ := fmt.Sscanf(line, "%s %d", &key, &kb); n == 2 {
+			kv[strings.TrimSuffix(key, ":")] = kb
+		}
+	}
+	gb := func(k string) float64 { return float64(kv[k]) / 1024 / 1024 }
+	return fmt.Sprintf("%.1f GB available of %.1f GB, swap %.1f GB free of %.1f GB",
+		gb("MemAvailable"), gb("MemTotal"), gb("SwapFree"), gb("SwapTotal"))
 }

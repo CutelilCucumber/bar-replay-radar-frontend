@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -77,3 +78,22 @@ func detach(cmd *exec.Cmd) {
 	const detachedProcess = 0x00000008
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | detachedProcess}
 }
+
+// runningBAR lists BAR lobby / engine processes.
+func runningBAR() []string {
+	out, err := exec.Command("tasklist", "/FO", "CSV", "/NH").Output()
+	if err != nil {
+		return nil
+	}
+	var procs []string
+	for _, line := range strings.Split(string(out), "\n") {
+		l := strings.ToLower(line)
+		if strings.HasPrefix(l, `"spring.exe"`) || strings.HasPrefix(l, `"spring-headless.exe"`) ||
+			strings.HasPrefix(l, `"beyond-all-reason.exe"`) {
+			procs = append(procs, strings.TrimSpace(line))
+		}
+	}
+	return procs
+}
+
+func memoryInfo() string { return "" }
