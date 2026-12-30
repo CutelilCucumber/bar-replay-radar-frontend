@@ -16,7 +16,8 @@ Micro Radar Jump — companion widget for Replay Radar's Micro Radar.
      - its current order's target or destination (move, fight, attack, repair, build...)
      - the direction it's travelling
      - the direction it's facing
-   Ctrl+F toggles it on the selected unit; mouse wheel = distance, Shift+wheel = height.
+   Ctrl+F toggles it on the selected unit; mouse wheel = distance, Shift+wheel = height;
+   Ctrl+H cycles the interface while chasing (minimap only / nothing / full).
    The engine's own first-person tracking only follows the unit's body heading, which
    for turreted units never points at what they're shooting.
 
@@ -52,6 +53,10 @@ local WAIT_FOR_UNIT = 30 * 30 -- frames to wait for the unit to appear after arr
 local BANNER_SECONDS = 12
 local CHASE_ACTION = "micro_radar_chase"
 local CHASE_KEY = "Ctrl+sc_f"
+local UI_ACTION = "micro_radar_ui"
+local UI_KEY = "Ctrl+sc_h" -- free in every BAR keybind preset
+local UI_MODES = { "minimap", "hidden", "shown" }
+local UI_LABELS = { minimap = "clean view, minimap only", hidden = "clean view, no interface", shown = "full interface" }
 
 local spEcho = Spring.Echo
 local spGetGameFrame = Spring.GetGameFrame
@@ -75,7 +80,9 @@ local vsx, vsy = Spring.GetViewGeometry()
 local keyBound = false
 
 -- persisted (GetConfigData / SetConfigData)
-local settings = { distance = 1.0, height = 1.0 }
+local settings = { distance = 1.0, height = 1.0, ui = "minimap" }
+local uiHiddenByUs = false -- the chase cam turned the interface off (and must turn it back on)
+local minimapFailed = false
 
 local chase -- active chase-cam state, or nil
 
@@ -110,7 +117,11 @@ end
 
 local function showBanner(lines, seconds)
 	bannerLines = lines
-	bannerUntil = clock + (seconds or BANNER_SECONDS)
+	seconds = seconds or BANNER_SECONDS
+	if uiHiddenByUs then
+		seconds = mathMin(seconds, 4)
+	end
+	bannerUntil = clock + seconds
 	for _, line in ipairs(lines) do
 		if line ~= "" then
 			log(line)
@@ -241,12 +252,39 @@ end
 -- chase cam: camera control
 ---------------------------------------------------------------------------------------
 
+-- Clean view while chasing. The engine's `hideinterface` (the switch BAR binds to Ctrl+F7
+-- or F5) skips every widget's DrawScreen, BAR's minimap included, and BAR's world overlays
+-- (selection platters, rank icons, name tags, order effects...) check Spring.IsGUIHidden()
+-- and hide too. DrawScreenPost still runs, so the minimap is redrawn from there. (BAR's
+-- own widgetHandler:HideInterface, which can keep chosen widgets, is for game widgets only.)
+local function applyChaseUI()
+	local want = chase ~= nil and settings.ui ~= "shown"
+	if want and not uiHiddenByUs then
+		if not Spring.IsGUIHidden() then -- already hidden by the player: leave it to them
+			spSendCommands("hideinterface 1")
+			uiHiddenByUs = true
+			log("interface hidden for the chase cam (" .. settings.ui .. ")")
+		end
+	elseif not want and uiHiddenByUs then
+		uiHiddenByUs = false
+		if Spring.IsGUIHidden() then
+			spSendCommands("hideinterface 0")
+		end
+		log("interface restored")
+	end
+end
+
 local function stopChase(reason)
 	if not chase then
 		return
 	end
-	local unitID, prevMode = chase.unitID, chase.prevMode
+	local unitID, prevMode, deselected = chase.unitID, chase.prevMode, chase.deselected
 	chase = nil
+	applyChaseUI()
+	-- reselect the unit we deselected for the clean view (unless the player picked others)
+	if deselected and #(Spring.GetSelectedUnits() or {}) == 0 and spValidUnitID(unitID) then
+		Spring.SelectUnitArray({ unitID })
+	end
 	-- Back to the camera mode the player had, looking at where the unit was.
 	if prevMode and prevMode ~= 0 then
 		Spring.SetCameraState({ mode = prevMode }, 0)
@@ -309,8 +347,14 @@ local function startChase(unitID, quiet)
 		why = "",
 		nextLog = 0,
 	}
+	applyChaseUI()
+	if settings.ui ~= "shown" then
+		-- no selection circle or order lines in the shot
+		Spring.SelectUnitArray({})
+		chase.deselected = true
+	end
 	if not quiet then
-		showBanner({ "Chase cam: " .. unitLabel(unitID) .. " #" .. unitID, "Ctrl+F toggle  ·  wheel: distance  ·  Shift+wheel: height" }, 6)
+		showBanner({ "Chase cam: " .. unitLabel(unitID) .. " #" .. unitID, "Ctrl+F toggle  ·  Ctrl+H interface  ·  wheel: distance  ·  Shift+wheel: height" }, 6)
 	end
 	return true
 end
@@ -398,6 +442,24 @@ local function toggleChase()
 	return true
 end
 
+local function cycleChaseUI()
+	local idx = 1
+	for i, mode in ipairs(UI_MODES) do
+		if mode == settings.ui then
+			idx = i
+		end
+	end
+	settings.ui = UI_MODES[idx % #UI_MODES + 1]
+	log("chase cam interface -> " .. settings.ui)
+	applyChaseUI()
+	if chase and settings.ui ~= "shown" and not chase.deselected then
+		Spring.SelectUnitArray({})
+		chase.deselected = true
+	end
+	showBanner({ "Chase cam: " .. UI_LABELS[settings.ui] .. (chase and "" or " (applies while the chase cam is on)") }, 3)
+	return true
+end
+
 ---------------------------------------------------------------------------------------
 -- jump (launcher target)
 ---------------------------------------------------------------------------------------
@@ -471,7 +533,7 @@ local function arrive()
 	showBanner({
 		"Following " .. (target.label or ("unit #" .. unitID)),
 		(target.note or "") .. (target.pause ~= false and "  ·  paused, press Pause to start" or ""),
-		target.chase ~= false and "Chase cam on  ·  Ctrl+F toggle  ·  wheel: distance  ·  Shift+wheel: height" or "",
+		target.chase ~= false and "Chase cam on  ·  Ctrl+F toggle  ·  Ctrl+H interface  ·  wheel: distance  ·  Shift+wheel: height" or "",
 	})
 	state = "done"
 end
@@ -519,6 +581,8 @@ function widget:Initialize()
 	end
 	widgetHandler:AddAction(CHASE_ACTION, toggleChase, nil, "p")
 	spSendCommands("bind " .. CHASE_KEY .. " " .. CHASE_ACTION)
+	widgetHandler:AddAction(UI_ACTION, cycleChaseUI, nil, "p")
+	spSendCommands("bind " .. UI_KEY .. " " .. UI_ACTION)
 	keyBound = true
 	if Spring.IsReplay() then
 		setupTarget()
@@ -529,8 +593,14 @@ function widget:Shutdown()
 	log("shutdown (" .. speedInfo() .. ")")
 	pcall(stopChase)
 	widgetHandler:RemoveAction(CHASE_ACTION)
+	widgetHandler:RemoveAction(UI_ACTION)
+	if uiHiddenByUs then -- never leave the player without an interface
+		uiHiddenByUs = false
+		spSendCommands("hideinterface 0")
+	end
 	if keyBound then
 		spSendCommands("unbind " .. CHASE_KEY .. " " .. CHASE_ACTION)
+		spSendCommands("unbind " .. UI_KEY .. " " .. UI_ACTION)
 	end
 	if logFile then
 		pcall(logFile.close, logFile)
@@ -583,13 +653,16 @@ function widget:GameProgress(serverFrameNum)
 end
 
 function widget:GetConfigData()
-	return { distance = settings.distance, height = settings.height }
+	return { distance = settings.distance, height = settings.height, ui = settings.ui }
 end
 
 function widget:SetConfigData(data)
 	if type(data) == "table" then
 		settings.distance = tonumber(data.distance) or settings.distance
 		settings.height = tonumber(data.height) or settings.height
+		if UI_LABELS[data.ui] then
+			settings.ui = data.ui
+		end
 	end
 end
 
@@ -665,12 +738,15 @@ function widget:Update(dt)
 			showBanner({ "Chase cam stopped after an error (details in LuaUI/Config/micro_radar_log.txt)" }, 8)
 		end
 	end
+	if uiHiddenByUs and not chase then
+		applyChaseUI()
+	end
 	if bannerUntil and clock > bannerUntil then
 		bannerUntil = nil
 	end
 end
 
-function widget:DrawScreen()
+local function drawBanner()
 	if not bannerUntil or #bannerLines == 0 then
 		return
 	end
@@ -690,4 +766,25 @@ function widget:DrawScreen()
 			gl.Text(line, x, y - (i - 1) * size * 1.4, size, "cvo")
 		end
 	end
+end
+
+function widget:DrawScreen()
+	drawBanner()
+end
+
+-- Runs even while the interface is hidden (DrawScreen doesn't).
+function widget:DrawScreenPost()
+	if not Spring.IsGUIHidden() then
+		return
+	end
+	if chase and settings.ui == "minimap" and not minimapFailed then
+		-- BAR's minimap widget keeps the engine minimap in slave mode at its usual
+		-- position; draw it there ourselves while that widget can't.
+		local ok, err = pcall(gl.DrawMiniMap)
+		if not ok then
+			minimapFailed = true
+			log("can't draw the minimap in clean view: " .. tostring(err))
+		end
+	end
+	drawBanner()
 end

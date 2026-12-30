@@ -74,18 +74,27 @@ you see where it's headed and what it's shooting. It aims at, in order:
 3. the direction it's travelling
 4. the direction it's facing
 
-Heading and position are smoothed so target switches don't whip the camera around, and
-it stays above the terrain. While it's on:
+The camera rides rigidly on the position the engine draws the unit at (interpolated
+between sim frames, like the renderer), so even fast aircraft stay steady in frame;
+only turns and zoom are smoothed, so target switches don't whip the camera around. It
+stays above the terrain. While it's on:
 
 | Input | Does |
 |---|---|
 | `Ctrl+F` | toggle the chase cam (on the selected unit; any replay or while spectating) |
+| `Ctrl+H` | interface while chasing: minimap only (default) → nothing → full interface |
 | mouse wheel | distance |
 | `Shift` + mouse wheel | height |
 
-Distance and height are remembered. It shows no on-screen text while chasing (only a
-brief hint when it starts), so recordings stay clean. When the unit dies, the camera
-returns to your previous camera mode. Add `chase=0` to a link (or `--no-chase`) for the
+**Clean view.** While chasing, the interface is hidden (the engine's `hideinterface`,
+the same switch as BAR's `Ctrl+F7`/`F5`) and the widget redraws just the minimap. The
+unit is deselected, and BAR's world overlays (selection circles, rank icons, name tags,
+order effects) hide themselves too; health bars stay. The interface comes back when the
+chase ends. If you'd already hidden it yourself, it's left as you set it.
+
+Distance, height and the interface choice are remembered. On-screen hints are brief
+(at most 4 s in clean view). When the unit dies, the camera returns to your previous
+camera mode. Add `chase=0` to a link (or `--no-chase`) for the
 engine's plain tracking instead.
 
 BAR's built-in alternative is *Settings → Control → Camera: First person* plus `/track`:
