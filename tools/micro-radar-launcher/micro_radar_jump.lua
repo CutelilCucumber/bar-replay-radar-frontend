@@ -384,8 +384,10 @@ local function recordSimPos()
 end
 
 local function drawPos()
+	-- Not clamped to 0..1: when draw frames are late the engine extrapolates (t up to 1.3
+	-- with BAR's SmoothTimeOffset, more without) and the camera has to go along, or the unit
+	-- jumps against it on every late frame.
 	local t = Spring.GetFrameTimeOffset() or 1
-	t = mathMin(mathMax(t, 0), 1)
 	return lerp(chase.px, chase.sx, t), lerp(chase.py, chase.sy, t), lerp(chase.pz, chase.sz, t)
 end
 
