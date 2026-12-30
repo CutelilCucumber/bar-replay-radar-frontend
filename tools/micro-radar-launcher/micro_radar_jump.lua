@@ -47,8 +47,12 @@ local TARGET_FILE = "LuaUI/Config/micro_radar_target.lua"
 -- launcher copies it into its run folder on the next launch.
 local LOG_FILE = "LuaUI/Config/micro_radar_log.txt"
 local CONSUMED_KEY = "MicroRadarConsumedToken"
-local START_DELAY = 1.0 -- seconds after load before skipping, so the demo server is ready
-local RETRY_AFTER = 20 -- seconds without reaching the target before re-sending the skip once
+-- The skip is sent only once the replay has started (GameStart). In the pregame the demo
+-- server is still waiting for the recorded players (up to 30 s for slots that never
+-- connect); a skip sent then is dropped while BAR is still loading, and afterwards it
+-- force-starts the game early, which hung replays on older engines.
+local START_DELAY = 0.5 -- seconds after the replay starts before skipping
+local RETRY_AFTER = 10 -- seconds without the skip moving before re-sending it once
 local WAIT_FOR_UNIT = 30 * 30 -- frames to wait for the unit to appear after arriving
 local BANNER_SECONDS = 12
 local CHASE_ACTION = "micro_radar_chase"
@@ -72,6 +76,9 @@ local state -- "pending" | "skipping" | "waitingForUnit" | "done"
 local clock = 0
 local skipSentAt
 local retried = false
+local gameStarted = false
+local startedAt -- clock when GameStart was seen
+local skipFromFrame = 0
 local arrivedFrame
 local bannerUntil
 local bannerLines = {}
@@ -512,6 +519,7 @@ local function sendSkip()
 	log(string.format("sending skip f%d (%s)", f, speedInfo()))
 	spSendCommands("skip f" .. f)
 	skipSentAt = clock
+	skipFromFrame = spGetGameFrame()
 end
 
 local function arrive()
@@ -557,6 +565,11 @@ local function setupTarget()
 	end
 	target = t
 	state = "pending"
+	if spGetGameFrame() > 0 then
+		gameStarted = true -- widget (re)loaded mid-replay
+	else
+		showBanner({ "Micro Radar: jumping to " .. (t.label or ("unit #" .. t.unitID)) .. " once the replay starts" }, 60)
+	end
 	log(string.format("target unit #%d, jumping to frame %d", t.unitID, t.frame))
 end
 
@@ -565,8 +578,10 @@ end
 ---------------------------------------------------------------------------------------
 
 function widget:Initialize()
-	openLog()
 	local isSpec = Spring.GetSpectatingState()
+	if Spring.IsReplay() or isSpec then
+		openLog() -- not in normal games, which would overwrite the last replay's log
+	end
 	log(string.format("widget %s on engine %s, %s %s", WIDGET_VERSION, tostring(Engine and (Engine.versionFull or Engine.version)),
 		tostring(Game.gameName), tostring(Game.gameVersion)))
 	log(string.format("replay=%s spec=%s demo=%s gameID=%s map=%s log=%s", tostring(Spring.IsReplay()), tostring(isSpec),
@@ -630,6 +645,7 @@ function widget:GamePreload()
 end
 
 function widget:GameStart()
+	gameStarted = true
 	log("GameStart (" .. speedInfo() .. ")")
 end
 
@@ -695,7 +711,14 @@ function widget:Update(dt)
 	end
 
 	if state == "pending" then
-		if clock >= START_DELAY then
+		if not gameStarted then
+			startedAt = nil
+		elseif not startedAt then
+			startedAt = clock
+			log("replay started, skipping in " .. START_DELAY .. " s")
+		end
+		if startedAt and clock - startedAt >= START_DELAY then
+			bannerUntil = nil
 			-- Mark as used before skipping, so a crash or quit mid-skip can't loop.
 			if target.token then
 				Spring.SetConfigString(CONSUMED_KEY, target.token)
@@ -714,8 +737,8 @@ function widget:Update(dt)
 			log(string.format("skip reached frame %d after %.1f s", spGetGameFrame(), clock - skipSentAt))
 			state = "waitingForUnit"
 			arrivedFrame = spGetGameFrame()
-		elseif not retried and clock - skipSentAt > RETRY_AFTER and spGetGameFrame() < 2 then
-			-- The very first skip can be swallowed if sent before the demo server is ready.
+		elseif not retried and clock - skipSentAt > RETRY_AFTER and spGetGameFrame() - skipFromFrame < 60 then
+			-- hasn't moved two game seconds: the skip was lost
 			retried = true
 			log("skip didn't start after " .. RETRY_AFTER .. " s, retrying (" .. speedInfo() .. ")")
 			sendSkip()

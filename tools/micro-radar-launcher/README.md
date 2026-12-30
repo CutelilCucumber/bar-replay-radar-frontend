@@ -101,6 +101,13 @@ BAR's built-in alternative is *Settings → Control → Camera: First person* pl
 the engine then follows behind the unit, but only along its body heading, which for
 turreted units never points at what they're shooting.
 
+**The jump waits for the replay to start.** In the pregame BAR's replay server waits for
+the recorded players (up to 30 s when a slot never connects, common in older replays),
+so the widget shows "jumping to … once the replay starts" and sends the skip on
+`GameStart`. Skipping earlier gets the skip dropped (while BAR is still loading) or
+force-starts the game, which left replays on older engines stuck before the commanders
+spawned.
+
 **Fast-forwarding isn't instant.** BAR replays have no keyframes, so the engine simulates
 every frame up to the target. Early-game units take seconds; a unit 25 minutes into a
 16-player game can take several minutes, depending on your CPU.

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -85,8 +86,9 @@ func runStart(name string) time.Time {
 }
 
 // collectSessionLogs copies BAR's infolog and the widget log into the newest run folder
-// other than `except`, if they were written after that run started (so they belong to
-// the BAR session it launched). Returns the folder, or "" if there was nothing to save.
+// other than `except`, if they belong to the BAR session it launched: written after the
+// run started, and mentioning its match id (the widget logs it), so a game played in
+// between isn't filed under the replay. Returns the folder, or "" if nothing was saved.
 func collectSessionLogs(dataDir, except string) string {
 	runs := listRuns()
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -95,6 +97,7 @@ func collectSessionLogs(dataDir, except string) string {
 			continue
 		}
 		start := runStart(runs[i])
+		matchID := runMatchID(dir)
 		saved := false
 		for _, f := range []struct{ src, dst string }{
 			{filepath.Join(dataDir, "infolog.txt"), "infolog.txt"},
@@ -104,6 +107,11 @@ func collectSessionLogs(dataDir, except string) string {
 			if err != nil || st.ModTime().Before(start) {
 				continue
 			}
+			if matchID != "" {
+				if content, err := os.ReadFile(f.src); err != nil || !strings.Contains(strings.ToLower(string(content)), matchID) {
+					continue
+				}
+			}
 			if copyFile(f.src, filepath.Join(dir, f.dst)) == nil {
 				saved = true
 			}
@@ -112,6 +120,20 @@ func collectSessionLogs(dataDir, except string) string {
 			return dir
 		}
 		return ""
+	}
+	return ""
+}
+
+var gameIDLine = regexp.MustCompile(`gameID = "([0-9a-fA-F]+)"`)
+
+// runMatchID reads the match id from the run's copy of the target file.
+func runMatchID(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "target.lua"))
+	if err != nil {
+		return ""
+	}
+	if m := gameIDLine.FindSubmatch(raw); m != nil {
+		return strings.ToLower(string(m[1]))
 	}
 	return ""
 }

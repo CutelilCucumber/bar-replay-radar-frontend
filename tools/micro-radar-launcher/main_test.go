@@ -165,13 +165,22 @@ func TestRunDirsAndSessionLogs(t *testing.T) {
 	if prev == "" {
 		t.Fatal("no run dir")
 	}
-	// the BAR session launched by `prev` writes its logs afterwards
+	os.WriteFile(filepath.Join(prev, "target.lua"), []byte(`return { gameID = "AB12cd", unitID = 1 }`), 0o644)
 	later := time.Now().Add(2 * time.Second)
-	for _, f := range []string{"infolog.txt", filepath.FromSlash(widgetLogRel)} {
-		p := filepath.Join(data, f)
-		os.WriteFile(p, []byte("log "+f), 0o644)
-		os.Chtimes(p, later, later)
+	writeLogs := func(content string) {
+		for _, f := range []string{"infolog.txt", filepath.FromSlash(widgetLogRel)} {
+			p := filepath.Join(data, f)
+			os.WriteFile(p, []byte(content), 0o644)
+			os.Chtimes(p, later, later)
+		}
 	}
+	// a normal game played after the replay overwrote the logs: not this run's
+	writeLogs("[Micro Radar] not a replay")
+	if got := collectSessionLogs(data, ""); got != "" {
+		t.Fatalf("another session's logs were filed under %q", got)
+	}
+	// the BAR session launched by `prev` writes its logs afterwards
+	writeLogs("[Micro Radar] target: match=ab12cd")
 	time.Sleep(1100 * time.Millisecond) // next run gets a later name
 	cur := newRunDir()
 	if got := collectSessionLogs(data, cur); got != prev {
