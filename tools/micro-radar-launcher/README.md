@@ -82,14 +82,14 @@ stays above the terrain. While it's on:
 | Input | Does |
 |---|---|
 | `Ctrl+F` | toggle the chase cam (on the selected unit; any replay or while spectating) |
-| `Ctrl+H` | interface while chasing: minimap only (default) → nothing → full interface |
+| `Ctrl+H` | interface while chasing: minimap + HP bars (default) → nothing → full interface |
 | mouse wheel | distance |
 | `Shift` + mouse wheel | height |
 
 **Clean view.** While chasing, the interface is hidden (the engine's `hideinterface`,
-the same switch as BAR's `Ctrl+F7`/`F5`) and the widget redraws just the minimap. The
-unit is deselected, and BAR's world overlays (selection circles, rank icons, name tags,
-order effects) hide themselves too; health bars stay. The interface comes back when the
+the same switch as BAR's `Ctrl+F7`/`F5`) and the widget keeps just the minimap (the
+engine's own, at the position of BAR's) and unit HP bars. The unit is deselected, and
+BAR's world overlays (selection circles, rank icons, name tags, order effects) hide too. The interface comes back when the
 chase ends. If you'd already hidden it yourself, it's left as you set it.
 
 Distance, height and the interface choice are remembered. On-screen hints are brief
@@ -101,12 +101,10 @@ BAR's built-in alternative is *Settings → Control → Camera: First person* pl
 the engine then follows behind the unit, but only along its body heading, which for
 turreted units never points at what they're shooting.
 
-**The jump waits for the replay to start.** In the pregame BAR's replay server waits for
-the recorded players (up to 30 s when a slot never connects, common in older replays),
-so the widget shows "jumping to … once the replay starts" and sends the skip on
-`GameStart`. Skipping earlier gets the skip dropped (while BAR is still loading) or
-force-starts the game, which left replays on older engines stuck before the commanders
-spawned.
+**The jump waits for the recording to start playing.** BAR's replay server first waits
+for the recorded players (~35 s after launch when a slot never connects), and a skip sent
+before that gets lost. The widget shows "jumping to … once the replay starts", then skips
+as soon as BAR prints `Beginning demo playback`, recorded pregame included.
 
 **Fast-forwarding isn't instant.** BAR replays have no keyframes, so the engine simulates
 every frame up to the target. Early-game units take seconds; a unit 25 minutes into a

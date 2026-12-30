@@ -17,7 +17,7 @@ Micro Radar Jump — companion widget for Replay Radar's Micro Radar.
      - the direction it's travelling
      - the direction it's facing
    Ctrl+F toggles it on the selected unit; mouse wheel = distance, Shift+wheel = height;
-   Ctrl+H cycles the interface while chasing (minimap only / nothing / full).
+   Ctrl+H cycles the interface while chasing (minimap + HP bars / nothing / full).
    The engine's own first-person tracking only follows the unit's body heading, which
    for turreted units never points at what they're shooting.
 
@@ -47,11 +47,12 @@ local TARGET_FILE = "LuaUI/Config/micro_radar_target.lua"
 -- launcher copies it into its run folder on the next launch.
 local LOG_FILE = "LuaUI/Config/micro_radar_log.txt"
 local CONSUMED_KEY = "MicroRadarConsumedToken"
--- The skip is sent only once the replay has started (GameStart). In the pregame the demo
--- server is still waiting for the recorded players (up to 30 s for slots that never
--- connect); a skip sent then is dropped while BAR is still loading, and afterwards it
--- force-starts the game early, which hung replays on older engines.
-local START_DELAY = 0.5 -- seconds after the replay starts before skipping
+-- The skip is sent once the demo server plays the recording ("Beginning demo playback").
+-- Before that it waits up to ~30 s after launch, and a skip is dropped or force-starts the
+-- game. Waiting for GameStart would be too late: the recorded pregame (choosing start
+-- positions, chat) can run for minutes, and skipping it is what BAR's own button does.
+local DEMO_START_LINE = "Beginning demo playback"
+local START_DELAY = 1.0 -- seconds after playback begins before skipping
 local RETRY_AFTER = 10 -- seconds without the skip moving before re-sending it once
 local WAIT_FOR_UNIT = 30 * 30 -- frames to wait for the unit to appear after arriving
 local BANNER_SECONDS = 12
@@ -60,7 +61,7 @@ local CHASE_KEY = "Ctrl+sc_f"
 local UI_ACTION = "micro_radar_ui"
 local UI_KEY = "Ctrl+sc_h" -- free in every BAR keybind preset
 local UI_MODES = { "minimap", "hidden", "shown" }
-local UI_LABELS = { minimap = "clean view, minimap only", hidden = "clean view, no interface", shown = "full interface" }
+local UI_LABELS = { minimap = "clean view, minimap and HP bars", hidden = "clean view, no interface", shown = "full interface" }
 
 local spEcho = Spring.Echo
 local spGetGameFrame = Spring.GetGameFrame
@@ -76,8 +77,8 @@ local state -- "pending" | "skipping" | "waitingForUnit" | "done"
 local clock = 0
 local skipSentAt
 local retried = false
-local gameStarted = false
-local startedAt -- clock when GameStart was seen
+local demoPlaying = false
+local startedAt -- clock when demo playback was seen
 local skipFromFrame = 0
 local arrivedFrame
 local bannerUntil
@@ -90,6 +91,7 @@ local keyBound = false
 local settings = { distance = 1.0, height = 1.0, ui = "minimap" }
 local uiHiddenByUs = false -- the chase cam turned the interface off (and must turn it back on)
 local minimapFailed = false
+local overlay -- what showOverlay() changed, to put back afterwards; nil when off
 
 local chase -- active chase-cam state, or nil
 
@@ -264,8 +266,64 @@ end
 -- (selection platters, rank icons, name tags, order effects...) check Spring.IsGUIHidden()
 -- and hide too. DrawScreenPost still runs, so the minimap is redrawn from there. (BAR's
 -- own widgetHandler:HideInterface, which can keep chosen widgets, is for game widgets only.)
+
+-- Minimap + HP bars on top of the hidden interface.
+--  * BAR's Picture-in-Picture minimap replaces the engine's and keeps that one minimized;
+--    gl.DrawMiniMap silently draws nothing then. So un-minimize it, at the PiP's spot. The
+--    PiP only re-minimizes from DrawScreen, which doesn't run while hidden, and does so by
+--    itself once the interface is back.
+--  * Health bars hide with the interface unless told otherwise (WG.healthbars).
+local function showOverlay()
+	if overlay then
+		return
+	end
+	overlay = {}
+	local hb = WG.healthbars
+	if hb and hb.setDrawWhenGuiHidden and hb.getDrawWhenGuiHidden then
+		overlay.healthbars = hb.getDrawWhenGuiHidden() and true or false
+		hb.setDrawWhenGuiHidden(true)
+	end
+	local px, py, sx, sy, minimized = Spring.GetMiniMapGeometry()
+	overlay.minimized = minimized
+	local mm = WG.minimap
+	if mm and mm.isPipMinimapActive and mm.getScreenBounds then
+		local l, b, r, t = mm.getScreenBounds()
+		if l and r - l > 20 and t - b > 20 then
+			local _, viewY = Spring.GetViewGeometry()
+			spSendCommands(string.format("minimap geometry %d %d %d %d", l, viewY - t, r - l, t - b))
+		end
+	end
+	gl.SlaveMiniMap(true) -- drawn only when we say so
+	if minimized then
+		spSendCommands("minimap minimize 0")
+	end
+	log(string.format("overlay on: minimap was %s,%s %sx%s minimized=%s pip=%s, healthbars api=%s", tostring(px), tostring(py),
+		tostring(sx), tostring(sy), tostring(minimized), tostring(mm ~= nil and mm.isPipMinimapActive ~= nil), tostring(overlay.healthbars ~= nil)))
+end
+
+local function hideOverlay()
+	if not overlay then
+		return
+	end
+	local was = overlay
+	overlay = nil
+	if was.minimized then
+		spSendCommands("minimap minimize 1")
+	end
+	local hb = WG.healthbars
+	if was.healthbars ~= nil and hb and hb.setDrawWhenGuiHidden then
+		hb.setDrawWhenGuiHidden(was.healthbars)
+	end
+	log("overlay off")
+end
+
 local function applyChaseUI()
 	local want = chase ~= nil and settings.ui ~= "shown"
+	local action = (chase ~= nil and settings.ui == "minimap") and showOverlay or hideOverlay
+	local ok, err = pcall(action)
+	if not ok then
+		log("overlay error: " .. tostring(err))
+	end
 	if want and not uiHiddenByUs then
 		if not Spring.IsGUIHidden() then -- already hidden by the player: leave it to them
 			spSendCommands("hideinterface 1")
@@ -566,7 +624,7 @@ local function setupTarget()
 	target = t
 	state = "pending"
 	if spGetGameFrame() > 0 then
-		gameStarted = true -- widget (re)loaded mid-replay
+		demoPlaying = true -- widget (re)loaded mid-replay
 	else
 		showBanner({ "Micro Radar: jumping to " .. (t.label or ("unit #" .. t.unitID)) .. " once the replay starts" }, 60)
 	end
@@ -607,6 +665,7 @@ end
 function widget:Shutdown()
 	log("shutdown (" .. speedInfo() .. ")")
 	pcall(stopChase)
+	pcall(hideOverlay)
 	widgetHandler:RemoveAction(CHASE_ACTION)
 	widgetHandler:RemoveAction(UI_ACTION)
 	if uiHiddenByUs then -- never leave the player without an interface
@@ -644,8 +703,18 @@ function widget:GamePreload()
 	log("GamePreload (" .. speedInfo() .. ")")
 end
 
+-- No logging in here: an echo would come straight back as another console line.
+function widget:AddConsoleLine(msg)
+	if not demoPlaying and type(msg) == "string" then
+		local line = msg:gsub("^%b[]%s*", "") -- some engines prefix "[f=...]"
+		if line:sub(1, #DEMO_START_LINE) == DEMO_START_LINE then
+			demoPlaying = true
+		end
+	end
+end
+
 function widget:GameStart()
-	gameStarted = true
+	demoPlaying = true -- fallback, should the console line ever change
 	log("GameStart (" .. speedInfo() .. ")")
 end
 
@@ -711,11 +780,9 @@ function widget:Update(dt)
 	end
 
 	if state == "pending" then
-		if not gameStarted then
-			startedAt = nil
-		elseif not startedAt then
+		if demoPlaying and not startedAt then
 			startedAt = clock
-			log("replay started, skipping in " .. START_DELAY .. " s")
+			log("demo playback began, skipping in " .. START_DELAY .. " s")
 		end
 		if startedAt and clock - startedAt >= START_DELAY then
 			bannerUntil = nil
@@ -761,7 +828,7 @@ function widget:Update(dt)
 			showBanner({ "Chase cam stopped after an error (details in LuaUI/Config/micro_radar_log.txt)" }, 8)
 		end
 	end
-	if uiHiddenByUs and not chase then
+	if (uiHiddenByUs or overlay) and not chase then
 		applyChaseUI()
 	end
 	if bannerUntil and clock > bannerUntil then
@@ -801,8 +868,7 @@ function widget:DrawScreenPost()
 		return
 	end
 	if chase and settings.ui == "minimap" and not minimapFailed then
-		-- BAR's minimap widget keeps the engine minimap in slave mode at its usual
-		-- position; draw it there ourselves while that widget can't.
+		-- showOverlay() made the engine minimap drawable at BAR's minimap position
 		local ok, err = pcall(gl.DrawMiniMap)
 		if not ok then
 			minimapFailed = true
