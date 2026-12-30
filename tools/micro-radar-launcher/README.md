@@ -42,9 +42,37 @@ which stays open if something fails. The last run is also logged to
 
 In game, the widget (`micro_radar_jump.lua`) checks the replay is the one requested,
 sends `skip f<frame>` (the engine simulates up to that frame without drawing), then
-selects the unit, runs `track on <unitID>`, centres the camera and pauses. Selecting the
+selects the unit, starts the chase cam and pauses. Selecting the
 unit also makes BAR's *Spectate Selected* widget switch to that player's view. Each target
 is used once, so opening the same replay later from BAR's replay list plays normally.
+
+## Chase cam
+
+A third-person camera behind the unit that turns toward whatever the unit is doing, so
+you see where it's headed and what it's shooting. It aims at, in order:
+
+1. what its weapons are firing at (including auto-targeting, not just attack orders)
+2. its current order's target or destination (move, fight, attack, repair, reclaim, build...)
+3. the direction it's travelling
+4. the direction it's facing
+
+Heading and position are smoothed so target switches don't whip the camera around, and
+it stays above the terrain. While it's on:
+
+| Input | Does |
+|---|---|
+| `Ctrl+F` | toggle the chase cam (on the selected unit; any replay or while spectating) |
+| mouse wheel | distance |
+| `Shift` + mouse wheel | height |
+
+Distance and height are remembered. It shows no on-screen text while chasing (only a
+brief hint when it starts), so recordings stay clean. When the unit dies, the camera
+returns to your previous camera mode. Add `chase=0` to a link (or `--no-chase`) for the
+engine's plain tracking instead.
+
+BAR's built-in alternative is *Settings → Control → Camera: First person* plus `/track`:
+the engine then follows behind the unit, but only along its body heading, which for
+turreted units never points at what they're shooting.
 
 **Fast-forwarding isn't instant.** BAR replays have no keyframes, so the engine simulates
 every frame up to the target. Early-game units take seconds; a unit 25 minutes into a
@@ -60,6 +88,7 @@ Unit IDs are deterministic in replays, so the ID Replay Radar got from gex is th
 go test ./...
 ```
 
-`--headless` on `watch` runs `spring-headless` in the foreground. It was used to verify the
-whole chain against real replays (download → content → skip → track). It needs ~5 GB RAM
+`--headless` on `watch` runs `spring-headless` in the foreground, and `--debug-widget`
+makes the widget log its chase-cam focus decisions to the infolog. Together they were used
+to verify the whole chain against real replays (download → content → skip → chase). It needs ~5 GB RAM
 for a large team game.

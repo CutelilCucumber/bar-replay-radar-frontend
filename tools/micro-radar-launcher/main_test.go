@@ -17,8 +17,8 @@ func TestParseWatchURL(t *testing.T) {
 		t.Fatalf("got %+v\nwant %+v", o, want)
 	}
 
-	o, err = parseWatchURL("barradar://watch?match=x&unit=1&frame=900&lead=0&pause=0")
-	if err != nil || o.frame != 900 || o.lead != 0 || !o.noPause {
+	o, err = parseWatchURL("barradar://watch?match=x&unit=1&frame=900&lead=0&pause=0&chase=0")
+	if err != nil || o.frame != 900 || o.lead != 0 || !o.noPause || !o.noChase {
 		t.Fatalf("got %+v, %v", o, err)
 	}
 

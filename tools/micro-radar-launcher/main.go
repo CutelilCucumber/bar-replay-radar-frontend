@@ -45,7 +45,7 @@ import (
 var widgetSource []byte
 
 const (
-	version        = "1.0.1"
+	version        = "1.0.2"
 	scheme         = "barradar"
 	replayAPI      = "https://api.bar-rts.com/replays/"
 	replayStorage  = "https://storage.uk.cloud.ovh.net/v1/AUTH_10286efc0d334efd917d476d7183232e/BAR/demos/"
@@ -593,6 +593,8 @@ type target struct {
 	Label    string
 	Note     string
 	Pause    bool
+	Chase    bool
+	Debug    bool
 }
 
 // luaQuote produces a Lua 5.1 string literal (no \x or \u escapes in 5.1).
@@ -638,9 +640,11 @@ return {
 	label = %s,
 	note = %s,
 	pause = %t,
+	chase = %t,
+	debug = %t,
 }
 `, version, luaQuote(randomToken()), luaQuote(t.MatchID), luaQuote(t.DemoFile), t.UnitID, t.Frame,
-		luaQuote(t.Label), luaQuote(t.Note), t.Pause)
+		luaQuote(t.Label), luaQuote(t.Note), t.Pause, t.Chase, t.Debug)
 	return p, os.WriteFile(p, []byte(content), 0o644)
 }
 
@@ -667,6 +671,8 @@ type watchOpts struct {
 	lead       int
 	label      string
 	noPause    bool
+	noChase    bool
+	debug      bool // widget logs chase-cam decisions to infolog (testing)
 	noDownload bool
 	noLaunch   bool // fetch replay + content and write the target, but don't start BAR
 	headless   bool // development: run spring-headless in the foreground
@@ -700,6 +706,8 @@ func runWatch(args []string) error {
 	fs.IntVar(&o.lead, "lead", 5, "seconds before the unit finishes to start watching")
 	fs.StringVar(&o.label, "label", "", "banner text shown in game")
 	fs.BoolVar(&o.noPause, "no-pause", false, "keep playing on arrival instead of pausing")
+	fs.BoolVar(&o.noChase, "no-chase", false, "plain camera tracking on arrival instead of the chase cam")
+	fs.BoolVar(&o.debug, "debug-widget", false, "make the widget log its chase-cam decisions (testing)")
 	fs.BoolVar(&o.noDownload, "no-download", false, "never run pr-downloader")
 	fs.BoolVar(&o.noLaunch, "no-launch", false, "only download the replay and its content (prefetch), don't start BAR")
 	fs.BoolVar(&o.headless, "headless", false, "run spring-headless in the foreground (testing)")
@@ -745,6 +753,7 @@ func parseWatchURL(raw string) (watchOpts, error) {
 		lead:      5,
 		label:     q.Get("label"),
 		noPause:   q.Get("pause") == "0",
+		noChase:   q.Get("chase") == "0",
 	}
 	if q.Has("lead") {
 		o.lead = num("lead")
@@ -832,6 +841,8 @@ func watch(o watchOpts) error {
 		Label:    label,
 		Note:     fmt.Sprintf("jumped to %s", clock(frame)),
 		Pause:    !o.noPause,
+		Chase:    !o.noChase,
+		Debug:    o.debug,
 	})
 	if err != nil {
 		return fmt.Errorf("writing target: %w", err)
@@ -858,7 +869,7 @@ func watch(o watchOpts) error {
 		return fmt.Errorf("starting BAR: %w", err)
 	}
 	_ = cmd.Process.Release()
-	fmt.Println("BAR is starting. The replay will fast-forward to the unit, then pause.")
+	fmt.Println("BAR is starting. The replay will fast-forward to the unit, then pause with the chase cam on (Ctrl+F toggles it).")
 	time.Sleep(2 * time.Second)
 	return nil
 }

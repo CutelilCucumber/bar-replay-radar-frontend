@@ -348,7 +348,7 @@ function LauncherDialog({ launchUrl, onClose }) {
           <>
             <p>
               This opens the replay in Beyond All Reason <strong>on this computer</strong>,
-              fast-forwarded to the unit with the camera locked on. It needs BAR installed
+              fast-forwarded to the unit with a chase cam following it. It needs BAR installed
               here, plus the Micro Radar launcher (one-time setup):
             </p>
             <ol className="mr-dialog-steps">
@@ -990,8 +990,10 @@ function MicroFilters({ filters, onChange, onShowLauncherSetup }) {
             Micro Radar launcher
           </a>{" "}
           and run it once. After that, <strong>Watch in BAR</strong> downloads the replay,
-          opens it, fast-forwards to the unit and locks the camera on it, then pauses
-          so you can set up your shot.
+          opens it, fast-forwards to the unit and pauses with a third-person chase cam
+          that turns toward whatever the unit is shooting or heading for.
+          In game: <strong>Ctrl+F</strong> toggles the chase cam on the selected unit,
+          the mouse wheel sets distance and Shift+wheel sets height.
         </p>
         <p className="mr-launcher-note">
           Fast-forwarding simulates the whole game up to that point, so late units in
