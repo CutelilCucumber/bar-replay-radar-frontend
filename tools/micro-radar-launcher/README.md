@@ -82,19 +82,26 @@ stays above the terrain. While it's on:
 | Input | Does |
 |---|---|
 | `Ctrl+F` | toggle the chase cam (on the selected unit; any replay or while spectating) |
-| `Ctrl+H` | interface while chasing: minimap + HP bars (default) → nothing → full interface |
+| `Ctrl+H` | interface while chasing: minimap, HP bars and XP ranks (default) → nothing → full interface |
 | mouse wheel | distance |
 | `Shift` + mouse wheel | height |
 
 **Clean view.** While chasing, the interface is hidden (the engine's `hideinterface`,
 the same switch as BAR's `Ctrl+F7`/`F5`) and the widget keeps just the minimap (the
-engine's own, at the position of BAR's) and unit HP bars. The unit is deselected, and
+engine's own, at the position of BAR's), unit HP bars and XP rank chevrons (BAR's icons,
+drawn at the right end of the bars). The unit is deselected, and
 BAR's world overlays (selection circles, rank icons, name tags, order effects) hide too. The interface comes back when the
 chase ends. If you'd already hidden it yourself, it's left as you set it.
 
 Distance, height and the interface choice are remembered. On-screen hints are brief
-(at most 4 s in clean view). When the unit dies, the camera returns to your previous
-camera mode. Add `chase=0` to a link (or `--no-chase`) for the
+(at most 4 s in clean view).
+
+**When the unit dies,** the camera pulls out over 4 s to the whole map, straight down and
+north up, and holds there while the replay keeps playing. The clean view stays on and no
+text is shown, so a recording can run on. Scroll the wheel to take the camera back, or
+`Ctrl+F` to leave the view (with a unit selected, it starts chasing that one).
+
+ Add `chase=0` to a link (or `--no-chase`) for the
 engine's plain tracking instead.
 
 BAR's built-in alternative is *Settings → Control → Camera: First person* plus `/track`:

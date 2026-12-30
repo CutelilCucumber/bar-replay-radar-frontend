@@ -17,7 +17,9 @@ Micro Radar Jump — companion widget for Replay Radar's Micro Radar.
      - the direction it's travelling
      - the direction it's facing
    Ctrl+F toggles it on the selected unit; mouse wheel = distance, Shift+wheel = height;
-   Ctrl+H cycles the interface while chasing (minimap + HP bars / nothing / full).
+   Ctrl+H cycles the interface while chasing (minimap + HP bars + XP ranks / nothing / full).
+   When the unit dies the camera pulls out to the whole map from above and stays there;
+   scrolling the wheel hands the camera back, Ctrl+F leaves the view altogether.
    The engine's own first-person tracking only follows the unit's body heading, which
    for turreted units never points at what they're shooting.
 
@@ -61,7 +63,7 @@ local CHASE_KEY = "Ctrl+sc_f"
 local UI_ACTION = "micro_radar_ui"
 local UI_KEY = "Ctrl+sc_h" -- free in every BAR keybind preset
 local UI_MODES = { "minimap", "hidden", "shown" }
-local UI_LABELS = { minimap = "clean view, minimap and HP bars", hidden = "clean view, no interface", shown = "full interface" }
+local UI_LABELS = { minimap = "clean view, minimap, HP bars and XP ranks", hidden = "clean view, no interface", shown = "full interface" }
 
 local spEcho = Spring.Echo
 local spGetGameFrame = Spring.GetGameFrame
@@ -94,6 +96,8 @@ local minimapFailed = false
 local overlay -- what showOverlay() changed, to put back afterwards; nil when off
 
 local chase -- active chase-cam state, or nil
+local overview -- whole-map view after the followed unit died, or nil
+local startOverview, endOverview, setFreeCamera -- defined with the overview code below
 
 local logFile
 local serverFrame -- last GameProgress (demo server's frame), nil until the first one
@@ -318,8 +322,9 @@ local function hideOverlay()
 end
 
 local function applyChaseUI()
-	local want = chase ~= nil and settings.ui ~= "shown"
-	local action = (chase ~= nil and settings.ui == "minimap") and showOverlay or hideOverlay
+	local active = chase ~= nil or overview ~= nil
+	local want = active and settings.ui ~= "shown"
+	local action = (active and settings.ui == "minimap") and showOverlay or hideOverlay
 	local ok, err = pcall(action)
 	if not ok then
 		log("overlay error: " .. tostring(err))
@@ -388,7 +393,9 @@ local function startChase(unitID, quiet)
 	if not spValidUnitID(unitID) then
 		return false
 	end
+	local prevMode = overview and overview.prevMode
 	stopChase()
+	overview = nil
 	spSendCommands("track off") -- the engine tracker would fight our camera
 	local camState = Spring.GetCameraState() or {}
 	local ux, uy, uz = midPos(unitID)
@@ -399,7 +406,8 @@ local function startChase(unitID, quiet)
 	local h = len3(fx or 0, 0, fz or 1)
 	chase = {
 		unitID = unitID,
-		prevMode = camState.mode,
+		prevMode = prevMode or camState.mode,
+		label = unitLabel(unitID),
 		fov = camState.fov,
 		sx = ux, sy = uy, sz = uz, -- current sim-frame position
 		px = ux, py = uy, pz = uz, -- previous sim-frame position
@@ -424,10 +432,124 @@ local function startChase(unitID, quiet)
 	return true
 end
 
+---------------------------------------------------------------------------------------
+-- whole-map view after the unit died
+---------------------------------------------------------------------------------------
+
+local OVERVIEW_SECONDS = 4 -- length of the pull-out
+local OVERVIEW_MARGIN = 1.05
+local OVERVIEW_RX = math.pi * 0.99 -- straight down; the spring camera's own limit
+local FREE_CAMERA_MAX = 6000 -- the first-person controller caps its height at 9000
+
+local function dirFromRot(rx, ry) -- CCamera::GetFwdFromRot
+	return math.sin(rx) * math.sin(ry), math.cos(rx), -math.sin(rx) * math.cos(ry)
+end
+
+-- first-person controller: camera position + rotation
+setFreeCamera = function(cx, cy, cz, rx, ry, fov)
+	local dx, dy, dz = dirFromRot(rx, ry)
+	Spring.SetCameraState({
+		mode = 0,
+		px = cx, py = cy, pz = cz,
+		dx = dx, dy = dy, dz = dz,
+		rx = rx, ry = ry, rz = 0,
+		oldHeight = cy - surfaceHeight(cx, cz),
+		fov = fov,
+	}, 0)
+end
+
+-- BAR's normal (spring) camera: a point on the ground + distance + rotation
+local function setSpringCamera(gx, gz, dist, rx, ry, fov)
+	local dx, dy, dz = dirFromRot(rx, ry)
+	Spring.SetCameraState({
+		mode = 2,
+		px = gx, py = surfaceHeight(gx, gz), pz = gz,
+		dx = dx, dy = dy, dz = dz,
+		dist = dist, rx = rx, ry = ry, rz = 0,
+		fov = fov,
+	}, 0)
+end
+
+-- Distance at which the whole map fits the screen (the spring camera allows 1.333 x map size).
+local function wholeMapDistance()
+	local sizeX, sizeZ = Game.mapSizeX, Game.mapSizeZ
+	local vfov = math.rad(Spring.GetCameraFOV() or 45)
+	local tanV = math.tan(vfov / 2)
+	local tanH = tanV * vsx / vsy
+	local dist = mathMax(sizeZ / 2 / tanV, sizeX / 2 / tanH) * OVERVIEW_MARGIN
+	return mathMin(dist, mathMax(sizeX, sizeZ) * 1.33)
+end
+
+startOverview = function()
+	local was = chase
+	chase = nil
+	if not was.cx then -- died before the first camera update
+		was.cx, was.cy, was.cz = was.sx, was.sy + 300, was.sz
+		was.rx, was.ry = math.pi * 0.75, 0
+	end
+	local dist = wholeMapDistance()
+	local gx, gz = Game.mapSizeX / 2, Game.mapSizeZ / 2
+	local dx, dy, dz = dirFromRot(OVERVIEW_RX, 0)
+	overview = {
+		prevMode = was.prevMode, fov = was.fov,
+		t = 0, locked = true,
+		x0 = was.cx, y0 = was.cy, z0 = was.cz, rx0 = was.rx, ry0 = was.ry,
+		gx = gx, gz = gz, dist = dist,
+		x1 = gx - dx * dist, y1 = surfaceHeight(gx, gz) - dy * dist, z1 = gz - dz * dist,
+	}
+	applyChaseUI()
+	-- No banner: it would end up in the recording.
+	log(string.format("%s #%d was destroyed, pulling out to the whole map (distance %d)", was.label, was.unitID, dist))
+end
+
+local function updateOverview(dt)
+	local o = overview
+	if not o.locked then
+		return
+	end
+	o.t = mathMin(o.t + mathMin(dt, 0.1) / OVERVIEW_SECONDS, 1)
+	if o.t >= 1 then
+		setSpringCamera(o.gx, o.gz, o.dist, OVERVIEW_RX, 0, o.fov) -- held until the player takes over
+		return
+	end
+	local e = o.t * o.t * (3 - 2 * o.t)
+	-- Height grows by a constant ratio (an even zoom), and the camera slides over with it.
+	local y = o.y1 > o.y0 and o.y0 > 1 and o.y0 * (o.y1 / o.y0) ^ e or lerp(o.y0, o.y1, e)
+	local k = o.y1 ~= o.y0 and (y - o.y0) / (o.y1 - o.y0) or e
+	local x, z = lerp(o.x0, o.x1, k), lerp(o.z0, o.z1, k)
+	local rx, ry = lerp(o.rx0, OVERVIEW_RX, e), lerp(o.ry0, 0, e)
+	if y < FREE_CAMERA_MAX then
+		setFreeCamera(x, y, z, rx, ry, o.fov)
+		return
+	end
+	-- Same view through the spring camera: find the ground point it looks at.
+	local dx, dy, dz = dirFromRot(rx, ry)
+	local ground = surfaceHeight(o.gx, o.gz)
+	for _ = 1, 3 do
+		local d = (y - ground) / -dy
+		ground = surfaceHeight(x + dx * d, z + dz * d)
+	end
+	local d = (y - ground) / -dy
+	setSpringCamera(x + dx * d, z + dz * d, d, rx, ry, o.fov)
+end
+
+endOverview = function()
+	if not overview then
+		return
+	end
+	local prevMode = overview.prevMode
+	overview = nil
+	applyChaseUI()
+	if prevMode and prevMode ~= 0 and prevMode ~= 2 then
+		Spring.SetCameraState({ mode = prevMode }, 0)
+	end
+	log("left the whole-map view")
+end
+
 local function updateChase(dt)
 	local unitID = chase.unitID
 	if not spValidUnitID(unitID) or Spring.GetUnitIsDead(unitID) then
-		stopChase(unitLabel(unitID) .. " #" .. unitID .. " was destroyed")
+		startOverview()
 		return
 	end
 	dt = mathMin(dt, 0.1) -- a hitch shouldn't turn into a jump
@@ -476,15 +598,9 @@ local function updateChase(dt)
 	end
 	vx, vy, vz = vx / vl, vy / vl, vz / vl
 
-	-- first-person controller: position + direction (rotation per CCamera::GetRotFromDir)
-	Spring.SetCameraState({
-		mode = 0,
-		px = cx, py = cy, pz = cz,
-		dx = vx, dy = vy, dz = vz,
-		rx = mathAcos(vy), ry = mathAtan2(vx, -vz), rz = 0,
-		oldHeight = cy - surfaceHeight(cx, cz),
-		fov = chase.fov,
-	}, 0)
+	chase.cx, chase.cy, chase.cz = cx, cy, cz
+	chase.rx, chase.ry = mathAcos(vy), mathAtan2(vx, -vz) -- as CCamera::GetRotFromDir
+	setFreeCamera(cx, cy, cz, chase.rx, chase.ry, chase.fov)
 
 	if target and target.debug and clock >= chase.nextLog then
 		chase.nextLog = clock + 2
@@ -498,8 +614,14 @@ local function toggleChase()
 		stopChase()
 		return true
 	end
-	local sel = Spring.GetSelectedUnits()
-	local unitID = sel[1] or (target and target.unitID)
+	local selected = Spring.GetSelectedUnits()[1]
+	if overview then
+		if not (selected and startChase(selected)) then
+			endOverview()
+		end
+		return true
+	end
+	local unitID = selected or (target and target.unitID)
 	if unitID and startChase(unitID) then
 		return true
 	end
@@ -521,7 +643,7 @@ local function cycleChaseUI()
 		Spring.SelectUnitArray({})
 		chase.deselected = true
 	end
-	showBanner({ "Chase cam: " .. UI_LABELS[settings.ui] .. (chase and "" or " (applies while the chase cam is on)") }, 3)
+	showBanner({ "Chase cam: " .. UI_LABELS[settings.ui] .. ((chase or overview) and "" or " (applies while the chase cam is on)") }, 3)
 	return true
 end
 
@@ -665,6 +787,7 @@ end
 function widget:Shutdown()
 	log("shutdown (" .. speedInfo() .. ")")
 	pcall(stopChase)
+	pcall(endOverview)
 	pcall(hideOverlay)
 	widgetHandler:RemoveAction(CHASE_ACTION)
 	widgetHandler:RemoveAction(UI_ACTION)
@@ -752,6 +875,9 @@ function widget:SetConfigData(data)
 end
 
 function widget:MouseWheel(up, value)
+	if overview and overview.locked and overview.t >= 1 then
+		overview.locked = false -- zooming takes the camera back, the clean view stays
+	end
 	if not chase then
 		return false
 	end
@@ -828,7 +954,15 @@ function widget:Update(dt)
 			showBanner({ "Chase cam stopped after an error (details in LuaUI/Config/micro_radar_log.txt)" }, 8)
 		end
 	end
-	if (uiHiddenByUs or overlay) and not chase then
+	if overview then
+		local ok, err = pcall(updateOverview, dt)
+		if not ok then
+			log("whole-map view error: " .. tostring(err))
+			pcall(endOverview)
+			overview = nil
+		end
+	end
+	if (uiHiddenByUs or overlay) and not chase and not overview then
 		applyChaseUI()
 	end
 	if bannerUntil and clock > bannerUntil then
@@ -858,6 +992,103 @@ local function drawBanner()
 	end
 end
 
+---------------------------------------------------------------------------------------
+-- XP rank chevrons next to the HP bars
+---------------------------------------------------------------------------------------
+
+-- BAR's Rank Icons widget always hides with the interface, so in clean view its icons are
+-- drawn here instead: same images and rank steps (WG.rankicons), at the right end of the
+-- health bar (sizes from gui_healthbars_gl4.lua and its shader).
+local RANK_MAX_DISTANCE = 2300
+local BAR_HALF_WIDTH, BAR_SCALE, BAR_HEIGHT_OFFSET = 2.56, 4, 3
+-- half the width of the drawing inside each square rank image, as a fraction of the image
+local RANK_HALF_WIDTH = { 0.1, 0.11, 0.2, 0.29, 0.1, 0.19, 0.28, 0.26, 0.38, 0.49, 0.26, 0.38, 0.49, 0.4, 0.4, 0.4 }
+local rankBarSize = {} -- unitDefID -> health bar size multiplier, false = no rank shown
+local ranksFailed = false
+
+local function barSizeOf(unitDefID)
+	local size = rankBarSize[unitDefID]
+	if size == nil then
+		local def = UnitDefs[unitDefID]
+		if not def or (def.customParams and def.customParams.drone) then
+			size = false
+		else
+			local radius = (Spring.GetUnitDefDimensions(unitDefID) or {}).radius or 30
+			size = mathMin(1.45, mathMax(0.85, radius / 150 + mathMin(0.6, (def.power or 0) / 4000)))
+				+ mathMin(0.6, (def.health or 0) / 22000)
+		end
+		rankBarSize[unitDefID] = size
+	end
+	return size
+end
+
+local function drawRankQuad(y, x1, y1, x2, y2)
+	gl.Translate(0, y, 0)
+	gl.Billboard()
+	gl.TexRect(x1, y1, x2, y2)
+end
+
+local function drawRanks()
+	local api = WG.rankicons
+	if not (api and api.getRank and api.getRankTextures) then
+		return
+	end
+	local textures = api.getRankTextures()
+	local maxDist = RANK_MAX_DISTANCE * (api.getDrawDistance and api.getDrawDistance() or 1)
+	local hb = WG.healthbars
+	local barHeight = hb and hb.getHeight and hb.getHeight() or 0.9
+	local barScale = hb and hb.getScale and hb.getScale() or 1
+	local variable = not (hb and hb.getVariableSizes) or hb.getVariableSizes()
+	local cx, cy, cz = Spring.GetCameraPosition()
+	local units = Spring.GetVisibleUnits(-1, nil, false) or {}
+	local begun = false
+	for i = 1, #units do
+		local unitID = units[i]
+		local unitDefID = spGetUnitDefID(unitID)
+		local xp = unitDefID and Spring.GetUnitExperience(unitID)
+		local size = xp and xp > 0 and barSizeOf(unitDefID)
+		if size then
+			local rank = api.getRank(unitDefID, xp)
+			local ux, uy, uz = spGetUnitPosition(unitID)
+			if rank > 1 and textures[rank] and ux and len3(ux - cx, uy - cy, uz - cz) < maxDist then
+				if not begun then
+					begun = true
+					gl.DepthTest(true)
+					gl.DepthMask(false)
+					gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+					gl.Color(1, 1, 1, 1)
+				end
+				size = (variable and size or 1) * barScale
+				local s = BAR_SCALE * size
+				local half = barHeight * s * 2.5
+				local x = (BAR_HALF_WIDTH + 0.35) * s + half * 2 * (RANK_HALF_WIDTH[rank] or 0.4)
+				local y = barHeight * s * 0.5
+				gl.Texture(textures[rank])
+				gl.DrawFuncAtUnit(unitID, false, drawRankQuad, (UnitDefs[unitDefID].height or 30) + 24 * size + BAR_HEIGHT_OFFSET,
+					x - half, y - half, x + half, y + half)
+			end
+		end
+	end
+	if begun then
+		gl.Texture(false)
+		gl.DepthTest(false)
+	end
+end
+
+function widget:DrawWorld()
+	-- with the interface shown, BAR draws them itself
+	if not overlay or ranksFailed or not Spring.IsGUIHidden() then
+		return
+	end
+	local ok, err = pcall(drawRanks)
+	if not ok then
+		ranksFailed = true
+		gl.Texture(false)
+		gl.DepthTest(false)
+		log("can't draw XP ranks: " .. tostring(err))
+	end
+end
+
 function widget:DrawScreen()
 	drawBanner()
 end
@@ -867,7 +1098,7 @@ function widget:DrawScreenPost()
 	if not Spring.IsGUIHidden() then
 		return
 	end
-	if chase and settings.ui == "minimap" and not minimapFailed then
+	if (chase or overview) and settings.ui == "minimap" and not minimapFailed then
 		-- showOverlay() made the engine minimap drawable at BAR's minimap position
 		local ok, err = pcall(gl.DrawMiniMap)
 		if not ok then
