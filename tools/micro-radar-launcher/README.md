@@ -82,7 +82,7 @@ stays above the terrain. While it's on:
 | Input | Does |
 |---|---|
 | `Ctrl+F` | toggle the chase cam (on the selected unit; any replay or while spectating) |
-| `Ctrl+H` | interface while chasing: minimap, HP bars and XP ranks (default) → nothing → full interface |
+| `Ctrl+H` | interface, following a unit or not: minimap, HP bars and XP ranks (default) → nothing → full interface |
 | mouse wheel | distance |
 | `Shift` + mouse wheel | height |
 

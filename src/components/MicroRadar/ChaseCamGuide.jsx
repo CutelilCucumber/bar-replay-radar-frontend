@@ -21,7 +21,7 @@ const CONTROLS = [
   ["Ctrl + F", "Follow the selected unit, or stop following"],
   ["Mouse wheel", "Move the camera closer or further away"],
   ["Shift + wheel", "Raise or lower the camera"],
-  ["Ctrl + H", "Interface: minimap, HP bars and ranks → nothing → everything"],
+  ["Ctrl + H", "Interface, following or not: minimap, HP bars and ranks → nothing → everything"],
 ];
 
 /** Standalone how-to for the chase cam widget, linkable as /guide/chase-cam. */

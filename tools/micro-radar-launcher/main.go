@@ -45,7 +45,7 @@ import (
 var widgetSource []byte
 
 const (
-	version        = "1.0.4"
+	version        = "1.0.5"
 	scheme         = "barradar"
 	replayAPI      = "https://api.bar-rts.com/replays/"
 	replayStorage  = "https://storage.uk.cloud.ovh.net/v1/AUTH_10286efc0d334efd917d476d7183232e/BAR/demos/"

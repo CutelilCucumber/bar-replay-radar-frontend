@@ -17,7 +17,7 @@ Micro Radar Jump — companion widget for Replay Radar's Micro Radar.
      - the direction it's travelling
      - the direction it's facing
    Ctrl+F toggles it on the selected unit; mouse wheel = distance, Shift+wheel = height;
-   Ctrl+H cycles the interface while chasing (minimap + HP bars + XP ranks / nothing / full).
+   Ctrl+H cycles the interface, following or not (minimap + HP bars + XP ranks / nothing / full).
    When the unit dies the camera pulls out to the whole map from above and stays there;
    scrolling the wheel hands the camera back, Ctrl+F leaves the view altogether.
    The engine's own first-person tracking only follows the unit's body heading, which
@@ -42,7 +42,7 @@ function widget:GetInfo()
 	}
 end
 
-local WIDGET_VERSION = "1.0.4"
+local WIDGET_VERSION = "1.0.5"
 local TARGET_FILE = "LuaUI/Config/micro_radar_target.lua"
 -- Diagnostics: this session's log, flushed line by line so it survives a hang or a
 -- killed game (infolog.txt is buffered and overwritten on the next launch). The
@@ -91,7 +91,8 @@ local keyBound = false
 
 -- persisted (GetConfigData / SetConfigData)
 local settings = { distance = 1.0, height = 1.0, ui = "minimap" }
-local uiHiddenByUs = false -- the chase cam turned the interface off (and must turn it back on)
+local freeUI = "shown" -- same modes as settings.ui, for the free camera; not persisted
+local uiHiddenByUs = false -- we turned the interface off (and must turn it back on)
 local minimapFailed = false
 local overlay -- what showOverlay() changed, to put back afterwards; nil when off
 
@@ -265,7 +266,7 @@ end
 -- chase cam: camera control
 ---------------------------------------------------------------------------------------
 
--- Clean view while chasing. The engine's `hideinterface` (the switch BAR binds to Ctrl+F7
+-- Clean view. The engine's `hideinterface` (the switch BAR binds to Ctrl+F7
 -- or F5) skips every widget's DrawScreen, BAR's minimap included, and BAR's world overlays
 -- (selection platters, rank icons, name tags, order effects...) check Spring.IsGUIHidden()
 -- and hide too. DrawScreenPost still runs, so the minimap is redrawn from there. (BAR's
@@ -321,10 +322,14 @@ local function hideOverlay()
 	log("overlay off")
 end
 
-local function applyChaseUI()
-	local active = chase ~= nil or overview ~= nil
-	local want = active and settings.ui ~= "shown"
-	local action = (active and settings.ui == "minimap") and showOverlay or hideOverlay
+local function currentUI()
+	return (chase or overview) and settings.ui or freeUI
+end
+
+local function applyUI()
+	local mode = currentUI()
+	local want = mode ~= "shown"
+	local action = mode == "minimap" and showOverlay or hideOverlay
 	local ok, err = pcall(action)
 	if not ok then
 		log("overlay error: " .. tostring(err))
@@ -333,7 +338,7 @@ local function applyChaseUI()
 		if not Spring.IsGUIHidden() then -- already hidden by the player: leave it to them
 			spSendCommands("hideinterface 1")
 			uiHiddenByUs = true
-			log("interface hidden for the chase cam (" .. settings.ui .. ")")
+			log("interface hidden (" .. mode .. ")")
 		end
 	elseif not want and uiHiddenByUs then
 		uiHiddenByUs = false
@@ -344,13 +349,22 @@ local function applyChaseUI()
 	end
 end
 
+-- A chase started from a clean free camera hands its view back, so the interface doesn't
+-- flash into a recording when Ctrl+F switches between the two.
+local function keepCleanView(was)
+	if was.fromClean then
+		freeUI = settings.ui
+	end
+end
+
 local function stopChase(reason)
 	if not chase then
 		return
 	end
+	keepCleanView(chase)
 	local unitID, prevMode, deselected = chase.unitID, chase.prevMode, chase.deselected
 	chase = nil
-	applyChaseUI()
+	applyUI()
 	-- reselect the unit we deselected for the clean view (unless the player picked others)
 	if deselected and #(Spring.GetSelectedUnits() or {}) == 0 and spValidUnitID(unitID) then
 		Spring.SelectUnitArray({ unitID })
@@ -397,7 +411,10 @@ local function startChase(unitID, quiet)
 	end
 	local prevMode = overview and overview.prevMode
 	stopChase()
-	overview = nil
+	if overview then
+		keepCleanView(overview)
+		overview = nil
+	end
 	spSendCommands("track off") -- the engine tracker would fight our camera
 	local camState = Spring.GetCameraState() or {}
 	local ux, uy, uz = midPos(unitID)
@@ -406,8 +423,13 @@ local function startChase(unitID, quiet)
 	end
 	local fx, _, fz = Spring.GetUnitDirection(unitID)
 	local h = len3(fx or 0, 0, fz or 1)
+	local fromClean = freeUI ~= "shown"
+	if fromClean then
+		settings.ui = freeUI
+	end
 	chase = {
 		unitID = unitID,
+		fromClean = fromClean,
 		prevMode = prevMode or camState.mode,
 		label = unitLabel(unitID),
 		fov = camState.fov,
@@ -422,7 +444,7 @@ local function startChase(unitID, quiet)
 		why = "",
 		nextLog = 0,
 	}
-	applyChaseUI()
+	applyUI()
 	if settings.ui ~= "shown" then
 		-- no selection circle or order lines in the shot
 		Spring.SelectUnitArray({})
@@ -493,13 +515,13 @@ startOverview = function()
 	local gx, gz = Game.mapSizeX / 2, Game.mapSizeZ / 2
 	local dx, dy, dz = dirFromRot(OVERVIEW_RX, 0)
 	overview = {
-		prevMode = was.prevMode, fov = was.fov,
+		prevMode = was.prevMode, fov = was.fov, fromClean = was.fromClean,
 		t = 0, locked = true,
 		x0 = was.cx, y0 = was.cy, z0 = was.cz, rx0 = was.rx, ry0 = was.ry,
 		gx = gx, gz = gz, dist = dist,
 		x1 = gx - dx * dist, y1 = surfaceHeight(gx, gz) - dy * dist, z1 = gz - dz * dist,
 	}
-	applyChaseUI()
+	applyUI()
 	-- No banner: it would end up in the recording.
 	log(string.format("%s #%d was destroyed, pulling out to the whole map (distance %d)", was.label, was.unitID, dist))
 end
@@ -540,8 +562,9 @@ endOverview = function()
 		return
 	end
 	local prevMode = overview.prevMode
+	keepCleanView(overview)
 	overview = nil
-	applyChaseUI()
+	applyUI()
 	if prevMode and prevMode ~= 0 and prevMode ~= 2 then
 		Spring.SetCameraState({ mode = prevMode }, 0)
 	end
@@ -631,21 +654,36 @@ local function toggleChase()
 	return true
 end
 
-local function cycleChaseUI()
-	local idx = 1
+local function nextUI(current)
 	for i, mode in ipairs(UI_MODES) do
-		if mode == settings.ui then
-			idx = i
+		if mode == current then
+			return UI_MODES[i % #UI_MODES + 1]
 		end
 	end
-	settings.ui = UI_MODES[idx % #UI_MODES + 1]
-	log("chase cam interface -> " .. settings.ui)
-	applyChaseUI()
+	return UI_MODES[1]
+end
+
+local function cycleUI()
+	local following = chase or overview
+	if following then
+		settings.ui = nextUI(settings.ui)
+	else
+		if freeUI ~= "shown" and not Spring.IsGUIHidden() then
+			-- the player brought the interface back with BAR's own key: start over
+			freeUI, uiHiddenByUs = "shown", false
+		end
+		freeUI = nextUI(freeUI)
+	end
+	log((following and "chase cam" or "free camera") .. " interface -> " .. currentUI())
+	applyUI()
+	if not following and freeUI == "shown" and Spring.IsGUIHidden() then
+		spSendCommands("hideinterface 0") -- hidden by BAR's own key before; "full" must mean full
+	end
 	if chase and settings.ui ~= "shown" and not chase.deselected then
 		Spring.SelectUnitArray({})
 		chase.deselected = true
 	end
-	showBanner({ "Chase cam: " .. UI_LABELS[settings.ui] .. ((chase or overview) and "" or " (applies while the chase cam is on)") }, 3)
+	showBanner({ "Ctrl+H: " .. UI_LABELS[currentUI()] }, 2)
 	return true
 end
 
@@ -778,7 +816,7 @@ function widget:Initialize()
 	end
 	widgetHandler:AddAction(CHASE_ACTION, toggleChase, nil, "p")
 	spSendCommands("bind " .. CHASE_KEY .. " " .. CHASE_ACTION)
-	widgetHandler:AddAction(UI_ACTION, cycleChaseUI, nil, "p")
+	widgetHandler:AddAction(UI_ACTION, cycleUI, nil, "p")
 	spSendCommands("bind " .. UI_KEY .. " " .. UI_ACTION)
 	keyBound = true
 	if Spring.IsReplay() then
@@ -965,7 +1003,7 @@ function widget:Update(dt)
 		end
 	end
 	if (uiHiddenByUs or overlay) and not chase and not overview then
-		applyChaseUI()
+		applyUI()
 	end
 	if bannerUntil and clock > bannerUntil then
 		bannerUntil = nil
@@ -1100,7 +1138,7 @@ function widget:DrawScreenPost()
 	if not Spring.IsGUIHidden() then
 		return
 	end
-	if (chase or overview) and settings.ui == "minimap" and not minimapFailed then
+	if currentUI() == "minimap" and not minimapFailed then
 		-- showOverlay() made the engine minimap drawable at BAR's minimap position
 		local ok, err = pcall(gl.DrawMiniMap)
 		if not ok then
