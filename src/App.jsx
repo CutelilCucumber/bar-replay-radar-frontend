@@ -20,10 +20,11 @@ import {
 } from "./utils/storage.js";
 
 export default function App() {
-  // "saved" | "scan" | "find" | "micro". A ?unit= deep link opens Micro Radar.
-  const [mode, setMode] = useState(() =>
-    new URLSearchParams(window.location.search).has("unit") ? "micro" : "scan",
-  );
+  // "saved" | "scan" | "find" | "micro". ?unit= and ?guide= deep links open Micro Radar.
+  const [mode, setMode] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.has("unit") || params.has("guide") ? "micro" : "scan";
+  });
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [matches, setMatches] = useState([]);
   const [fetchedMatches, setFetchedMatches] = useState([]);

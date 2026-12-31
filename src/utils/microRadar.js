@@ -120,6 +120,8 @@ export const LAUNCHER_DOWNLOADS = {
   windows: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher.exe`,
   linux: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher-linux-amd64`,
 };
+// The chase cam on its own, for people who install it by hand (ChaseCamGuide).
+export const WIDGET_DOWNLOAD = `${LAUNCHER_RELEASES_URL}/download/micro_radar_jump.lua`;
 
 // Browsers can't tell whether a custom-scheme handler is installed; an unhandled
 // barradar:// link just produces an OS error ("no apps installed that can open

@@ -776,3 +776,140 @@
   outline: 2px solid var(--color-eco);
   outline-offset: 2px;
 }
+
+/* ---------------- chase cam guide (/?guide=chase-cam) ---------------- */
+.mr-guide {
+  width: min(760px, 100% - 40px);
+  margin: 0 auto 32px;
+  padding: 24px 28px 28px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  font-family: "Exo 2", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--color-ink);
+}
+.mr-guide h2 {
+  margin: 18px 0 8px;
+  font-size: 26px;
+  line-height: 1.25;
+}
+.mr-guide h3 {
+  margin: 30px 0 10px;
+  font-size: 18px;
+}
+.mr-guide h4 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.mr-guide p {
+  margin: 0 0 12px;
+}
+.mr-guide a:not(.scan-button) {
+  color: var(--color-eco);
+  text-decoration: underline;
+}
+.mr-guide kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+  background: var(--color-panel2);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12.5px;
+}
+.mr-guide-steps,
+.mr-guide-tips {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.mr-guide-tips {
+  gap: 8px;
+}
+.mr-guide-steps > li::marker {
+  color: var(--color-eco);
+  font-weight: 700;
+}
+.mr-guide a.mr-guide-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  text-decoration: none;
+}
+.mr-guide .mr-guide-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.mr-guide-folder {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+.mr-guide-os {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.mr-guide-folder code {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.mr-guide-folder .mr-guide-hint {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+.mr-guide-controls {
+  width: 100%;
+  margin-bottom: 14px;
+  border-collapse: collapse;
+}
+.mr-guide-controls th,
+.mr-guide-controls td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
+  vertical-align: top;
+}
+.mr-guide-controls th {
+  width: 140px;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--color-eco);
+}
+@media (max-width: 600px) {
+  .mr-guide {
+    width: calc(100% - 20px);
+    padding: 16px 16px 20px;
+  }
+  .mr-guide h2 {
+    font-size: 22px;
+  }
+  .mr-guide-folder {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .mr-guide-folder code,
+  .mr-guide-folder .mr-guide-hint {
+    grid-column: 1 / -1;
+  }
+  .mr-guide-folder code {
+    order: 1;
+  }
+  .mr-guide-folder .mr-guide-hint {
+    order: 2;
+  }
+  .mr-guide-controls th {
+    width: 108px;
+    white-space: normal;
+  }
+}

@@ -39,6 +39,7 @@ import {
   staticStats,
   unitName,
 } from "../../utils/microRadar.js";
+import { ChaseCamGuide } from "./ChaseCamGuide.jsx";
 import { MatchCard } from "../MatchCard/MatchCard.jsx";
 import { MatchLoad } from "../ui/MatchLoad.jsx";
 import {
@@ -79,6 +80,17 @@ function writeUnitToUrl(defName) {
   const url = new URL(window.location.href);
   if (defName) url.searchParams.set("unit", defName);
   else url.searchParams.delete("unit");
+  window.history.replaceState(null, "", url);
+}
+
+function readGuideFromUrl() {
+  return new URLSearchParams(window.location.search).has("guide");
+}
+
+function writeGuideToUrl(open) {
+  const url = new URL(window.location.href);
+  if (open) url.searchParams.set("guide", "chase-cam");
+  else url.searchParams.delete("guide");
   window.history.replaceState(null, "", url);
 }
 
@@ -124,6 +136,12 @@ export function MicroRadar() {
   const expandedId = expanded.key === requestKey ? expanded.id : null;
   // barradar:// link waiting on the launcher setup dialog (null = closed)
   const [pendingLaunch, setPendingLaunch] = useState(null);
+  const [guideOpen, setGuideOpen] = useState(readGuideFromUrl);
+
+  function showGuide(open) {
+    writeGuideToUrl(open);
+    setGuideOpen(open);
+  }
 
   const { standardOnly } = debouncedFilters;
 
@@ -200,6 +218,8 @@ export function MicroRadar() {
 
   const activeSort = SORTS.find((s) => s.key === filters.sortBy) ?? SORTS[0];
 
+  if (guideOpen) return <ChaseCamGuide onClose={() => showGuide(false)} />;
+
   return (
     <div className="mr-grid">
       <UnitPicker
@@ -221,6 +241,9 @@ export function MicroRadar() {
               sleeping. Each result tells you when the unit was on the field and who
               built it, so you can load the replay and follow it in third person.
             </p>
+            <button className="mr-action mr-action-primary" onClick={() => showGuide(true)}>
+              <MonitorPlay size={13} /> How to film in third person
+            </button>
           </div>
         ) : (
           <>
@@ -288,7 +311,7 @@ export function MicroRadar() {
         )}
       </div>
 
-      <MicroFilters filters={filters} onChange={setFilters} onShowLauncherSetup={() => setPendingLaunch("")} />
+      <MicroFilters filters={filters} onChange={setFilters} onShowLauncherSetup={() => setPendingLaunch("")} onShowGuide={() => showGuide(true)} />
 
       {pendingLaunch !== null && (
         <LauncherDialog launchUrl={pendingLaunch} onClose={() => setPendingLaunch(null)} />
@@ -840,7 +863,7 @@ function boolFromSelect(raw) {
   return raw === "" ? undefined : raw === "true";
 }
 
-function MicroFilters({ filters, onChange, onShowLauncherSetup }) {
+function MicroFilters({ filters, onChange, onShowLauncherSetup, onShowGuide }) {
   const set = (key, value) => onChange({ ...filters, [key]: value });
   return (
     <aside className="mr-filters">
@@ -1007,6 +1030,10 @@ function MicroFilters({ filters, onChange, onShowLauncherSetup }) {
           }}
         >
           Show setup steps
+        </button>
+        {" · "}
+        <button className="mr-link-button" onClick={onShowGuide}>
+          Chase cam guide
         </button>
       </section>
     </aside>
