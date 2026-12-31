@@ -11,7 +11,11 @@ Scans recent Beyond All Reason matches and scores them on how worth watching the
 3. Scores each match 0–100 and tags it with various milestones found in /`src/utils/milestones.js`, each with different weights
 4. Filters by milestones and sorts them by user choice.
 5. the user has the option to spoil milestones and winners globally or per match.
-6. **MICRO** mode (Micro Radar, deep-linkable as `?unit=armpw`): pick a unit and get the individual units of that type with the best games — sortable by damage, kills, XP, per-unit APM, sleeping time, lifespan and more — with when each was on the field, who built it, where it was built/died and the full match. Made for finding third-person recording material.
+6. **MICRO** mode (Micro Radar): pick a unit and get the individual units of that type with the best games — sortable by damage, kills, XP, per-unit APM, sleeping time, lifespan and more — with when each was on the field, who built it, where it was built/died and the full match. Made for finding third-person recording material.
+
+7. Save matches and unit cards to the **SAVED** tab, and mark units as casted. Saves live in the browser's localStorage.
+
+Every tab and open card has its own address (`/scan`, `/saved/units`, `/micro/armpw`, `/scan/<matchId>`, ...), listed in `src/utils/routes.js`. `vercel.json` sends them all to `index.html`.
 
 For local backend testing set `VITE_REPLAY_API_URL=http://localhost:3000` (defaults to the production API).
 

@@ -1,72 +1,86 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { Loader2, RefreshCw, Search, ChevronLeft, SlidersHorizontal } from "lucide-react";
 import { MatchCard } from "./components/MatchCard/MatchCard.jsx";
 import { MatchLoad } from "./components/ui/MatchLoad.jsx";
 import { InfoSidebar } from "./components/InfoSideBar/InfoSideBar.jsx";
 import { MicroRadar } from "./components/MicroRadar/MicroRadar.jsx";
+import { SavedUnits } from "./components/MicroRadar/SavedUnits.jsx";
 import {
   MatchFilterSidebar,
   DEFAULT_FILTERS,
 } from "./components/Filter/Filter.jsx";
 import { listMatches, lookupMatch } from "./utils/api.js";
 import { COLORS } from "./utils/globalVars.js";
+import { useLinkedCard, useSavedList, useScrollToCard } from "./utils/hooks.js";
 import { preloadImages, extractImageUrls, getAwardImageUrls } from "./utils/mapImages.js";
+import { DEFAULT_MICRO_FILTERS, unitName } from "./utils/microRadar.js";
+import {
+  SAVED_UNITS_PATH,
+  TABS,
+  fallbackPath,
+  matchCardPath,
+  matchElementId,
+  microPath,
+  parseRoute,
+} from "./utils/routes.js";
 import "./App.css";
 import {
   deleteSavedMatch,
   getSavedMatches,
+  getSavedUnits,
   isMatchSaved,
   saveMatch,
 } from "./utils/storage.js";
 
 export default function App() {
-  // "saved" | "scan" | "find" | "micro". ?unit= and ?guide= deep links open Micro Radar.
-  const [mode, setMode] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.has("unit") || params.has("guide") ? "micro" : "scan";
-  });
+  const { pathname, search } = useLocation();
+  const route = parseRoute(pathname);
+  if (!route) return <Navigate to={fallbackPath(search)} replace />;
+  return <ReplayRadar route={route} />;
+}
+
+function ReplayRadar({ route }) {
+  const navigate = useNavigate();
+  const { mode } = route; // "saved" | "scan" | "find" | "micro"
+  const showMatches = mode !== "micro" && !route.units;
+  const openMatchId = showMatches ? (route.matchId ?? null) : null;
+
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
-  const [matches, setMatches] = useState([]);
+  const [microFilters, setMicroFilters] = useState(DEFAULT_MICRO_FILTERS);
   const [fetchedMatches, setFetchedMatches] = useState([]);
   const [resultTotal, setResultTotal] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [expandedId, setExpandedId] = useState(null);
-  const [scrollReq, setScrollReq] = useState(null); // { id, n } — n bumps so re-clicking the same match re-scrolls
+  const [scanning, setScanning] = useState(true);
+  const [scanError, setScanError] = useState(null);
+  const [saveError, setSaveError] = useState(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [collapsedFind, setCollapsedFind] = useState(null); // Find keeps its result when collapsed
   const [spoiled, setSpoiled] = useState(false);
-  const [loadCount, setLoadCount] = useState(0);
   const [activeTab, setActiveTab] = useState(
     () => localStorage.getItem("matchDetailTab") || "details",
   );
+  const savedMatches = useSavedList(getSavedMatches);
+  const savedUnits = useSavedList(getSavedUnits);
+
+  const loading = mode === "scan" && scanning;
+  const error = saveError ?? (mode === "scan" ? scanError : null);
 
   const handleTabChange = useCallback((tab) => {
     setActiveTab(tab);
     localStorage.setItem("matchDetailTab", tab);
   }, []);
 
-  // --- single match lookup by ID ("find" mode) ---
-  const [lookupId, setLookupId] = useState("");
-  const [lookupResult, setLookupResult] = useState(null); // { status, match? | message? | error? }
-  const [lookupLoading, setLookupLoading] = useState(false);
-
+  // Returning to a tab reopens what it was showing, minus any open card.
+  const lastPaths = useRef({});
   useEffect(() => {
-    if (mode === "micro") {
-      // Micro Radar manages its own data; leave the match list untouched.
-    } else if (mode === "saved") {
-      setMatches(getSavedMatches());
-    } else if (mode === "find") {
-      setMatches(lookupResult?.status === "ready" ? [lookupResult.match] : []);
-    } else {
-      setMatches(fetchedMatches);
-    }
-    setLoading(false);
-  }, [mode, fetchedMatches, loadCount, lookupResult]);
-
-  useEffect(() => {
-    runLiveSearch();
-  }, []);
+    if (route.guide) return;
+    let path = `/${mode}`;
+    if (mode === "micro") path = microPath(route.defName);
+    else if (route.units) path = SAVED_UNITS_PATH;
+    else if (mode === "find" && route.matchId) path = matchCardPath(mode, route.matchId);
+    lastPaths.current[mode] = path;
+  }, [mode, route.guide, route.units, route.defName, route.matchId]);
 
   // Preload award images once at app startup (static assets, same for all matches)
   useEffect(() => {
@@ -74,6 +88,7 @@ export default function App() {
   }, []);
 
   const filtered = useMemo(() => {
+    const matches = { saved: savedMatches, scan: fetchedMatches }[mode] ?? [];
     let list = matches.filter((m) => {
       if (filters.scoreMin != null && m.score < filters.scoreMin) return false;
       if (filters.scoreMax != null && m.score > filters.scoreMax) return false;
@@ -101,129 +116,100 @@ export default function App() {
     });
 
     return list;
-  }, [matches, filters, mode]);
+  }, [savedMatches, fetchedMatches, filters, mode]);
+
+  // The open match, when it isn't in the list below: always on Find, elsewhere only
+  // when a link points at a match this scan (or this browser's saves) doesn't have.
+  const openInList = filtered.some((m) => m.id === openMatchId);
+  const linked = useLinkedCard(
+    openMatchId && !loading && !openInList ? openMatchId : null,
+    lookupMatch,
+  );
+  const linkedMatch = linked.data?.status === "ready" ? linked.data.match : null;
+  const requestScroll = useScrollToCard(openMatchId && matchElementId(openMatchId));
+
+  const openMatch = filtered.find((m) => m.id === openMatchId) ?? linkedMatch;
+  useEffect(() => {
+    document.title = pageTitle(route, openMatch);
+  }, [route, openMatch]);
 
   const runLiveSearch = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    setScanning(true);
+    setScanError(null);
     try {
       const { matches: results, total } = await listMatches(filters);
       if (results.length === 0) {
-        setError("Connected, but no matches were found with this criteria.");
+        setScanError("Connected, but no matches were found with this criteria.");
       }
       // Preload images before showing results
-      const imageUrls = extractImageUrls(results);
-      await preloadImages(imageUrls);
+      await preloadImages(extractImageUrls(results));
       setFetchedMatches(results);
       setResultTotal(total);
-      // otherwise the "saved" mode effect immediately overwrites these results.
-      // Never yank the user out of Micro Radar (this also runs once on page load).
-      setMode((m) => (m === "micro" ? m : "scan"));
     } catch (e) {
-      setError(`${e.message}`);
+      setScanError(`${e.message}`);
     } finally {
-      setLoading(false);
+      setScanning(false);
     }
   }, [filters]);
 
-  /**
-   * forceRefresh is passed through on manual retry (the "processing" state's
-   * retry button) — a plain re-run without it would just return the same
-   * cached-or-not result from lookupMatch's internal cache check.
-   */
-  const runLookup = useCallback(
-    async (forceRefresh = false) => {
-      const id = lookupId.trim();
-      if (!id) return;
-      setLookupLoading(true);
-      setError(null);
-      try {
-        const result = await lookupMatch(id, { forceRefresh });
-        // Preload images for the looked-up match
-        if (result.status === "ready" && result.match) {
-          const imageUrls = extractImageUrls([result.match]);
-          await preloadImages(imageUrls);
-        }
-        setLookupResult(result);
-      } catch (e) {
-        setLookupResult({ status: "error", error: e.message ?? String(e) });
-      } finally {
-        setLookupLoading(false);
-      }
-    },
-    [lookupId],
-  );
+  // First scan on page load; after that only the Search button scans again.
+  const firstScan = useRef(runLiveSearch);
+  useEffect(() => {
+    firstScan.current();
+  }, []);
+
+  function handleSearch() {
+    navigate("/scan");
+    runLiveSearch();
+  }
 
   const handleSave = (match) => {
-    if (isMatchSaved(match.id)) {
-      setError("Match: " + match.id + " is already saved");
-      return;
-    }
     try {
       saveMatch(match);
-      setLoadCount(loadCount + 1);
+      setSaveError(null);
     } catch (e) {
-      setError(e.message ?? String(e));
+      setSaveError(e.message ?? String(e));
     }
   };
 
   const handleDelete = (matchID) => {
-    if (!isMatchSaved(matchID)) {
-      setError("Match: " + matchID + " has not been saved");
-      return;
-    }
-    try {
-      deleteSavedMatch(matchID);
-      setLoadCount(loadCount + 1);
-    } catch (e) {
-      setError(e.message ?? String(e));
-    }
+    deleteSavedMatch(matchID);
+    // Otherwise the open card would come straight back as a linked match.
+    if (mode === "saved" && matchID === openMatchId) navigate("/saved", { replace: true });
   };
 
-  const handleSelectMatch = useCallback((matchId, tab) => {
+  const handleSelectMatch = (matchId, tab) => {
     if (!matchId) return;
-    setExpandedId(matchId);
     if (tab) setActiveTab(tab);
-    setScrollReq((prev) => ({ id: matchId, n: (prev?.n ?? 0) + 1 }));
-  }, []);
+    requestScroll(matchElementId(matchId));
+    navigate(matchCardPath(mode, matchId));
+  };
 
-  useEffect(() => {
-    if (!scrollReq) return;
-    document
-      .getElementById(`match-${scrollReq.id}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    setScrollReq(null);
-  }, [scrollReq]);
+  const toggleMatch = (id) => {
+    if (mode === "find") setCollapsedFind(collapsedFind === id ? null : id);
+    else navigate(openMatchId === id ? `/${mode}` : matchCardPath(mode, id));
+  };
 
-  const getTitle = (by, dir) => {
-  switch (by) {
-    case "score":
-      return dir === "desc" ? "Highest Scored Games" : "Lowest Scored Games";
-    case "startTime":
-      return dir === "desc" ? "Recent Games" : "Oldest Games";
-    case "durationMinutes":
-      return dir === "desc" ? "Longest Games" : "Shortest Games";
-    default:
-      return "Unknown Sorting";
-  }
-}
-
-  const ModeSwitch = ({ value, onChange }) => (
-    <div className="mode-switch">
-      {["saved", "scan", "find", "micro"].map((m) => (
-        <button
-          key={m}
-          onClick={() => onChange(m)}
-          className="mode-switch-button"
-          style={{
-            background: value === m ? COLORS.eco : "transparent",
-            color: value === m ? COLORS.bg : COLORS.ink,
-          }}
-        >
-          {m.toUpperCase()}
-        </button>
-      ))}
+  const matchCard = (m) => (
+    <div id={matchElementId(m.id)} className="match-anchor" key={m.id}>
+      <MatchCard
+        match={m}
+        analysis={m.analysis}
+        expanded={openMatchId === m.id && !(mode === "find" && collapsedFind === m.id)}
+        onToggle={() => toggleMatch(m.id)}
+        isSaved={isMatchSaved(m.id)}
+        onSave={() => handleSave(m)}
+        onDelete={() => handleDelete(m.id)}
+        spoiled={spoiled}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+      />
     </div>
+  );
+
+  const modeSwitch = <ModeSwitch value={mode} lastPaths={lastPaths} />;
+  const savedSwitch = mode === "saved" && (
+    <SavedSwitch units={Boolean(route.units)} matchCount={savedMatches.length} unitCount={savedUnits.length} />
   );
 
   return (
@@ -244,14 +230,14 @@ export default function App() {
         </header>
 
         <div className="mobile-control-bar">
-          {mode !== "micro" && (
+          {showMatches && (
             <button className="info-sidebar-toggle" onClick={() => setInfoOpen(true)}>
               <ChevronLeft size={14} />
               Overview
             </button>
           )}
-          <ModeSwitch value={mode} onChange={setMode} />
-          {mode !== "micro" && (
+          {modeSwitch}
+          {showMatches && (
             <button className="filter-sidebar-toggle" onClick={() => setFilterOpen(true)}>
               <SlidersHorizontal size={14} />
               Filters
@@ -262,113 +248,69 @@ export default function App() {
         {mode === "micro" ? (
           <>
             <div className="micro-mode-switch">
-              <ModeSwitch value={mode} onChange={setMode} />
+              {modeSwitch}
             </div>
-            <MicroRadar />
+            <MicroRadar
+              route={route}
+              filters={microFilters}
+              onFiltersChange={setMicroFilters}
+              savedUnits={savedUnits}
+            />
+          </>
+        ) : route.units ? (
+          <>
+            <div className="micro-mode-switch">{modeSwitch}</div>
+            <div className="saved-units-page">
+              {savedSwitch}
+              <SavedUnits route={route} savedUnits={savedUnits} />
+            </div>
           </>
         ) : (
         <div className="layout-grid">
           <InfoSidebar
-            matches={filtered}
+            matches={mode === "find" && linkedMatch ? [linkedMatch] : filtered}
             onSelectMatch={handleSelectMatch}
             open={infoOpen}
             onOpenChange={setInfoOpen}
           />
 
           <div className="main-column">
-            <ModeSwitch value={mode} onChange={setMode} />
+            {modeSwitch}
+            {savedSwitch}
 
             {mode === "find" && (
-              <div className="option-container">
-                <input
-                  type="text"
-                  placeholder="Match ID"
-                  value={lookupId}
-                  onChange={(e) => setLookupId(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && runLookup()}
-                  className="field-filter"
-                />
-                <button
-                  onClick={() => runLookup()}
-                  disabled={lookupLoading || !lookupId.trim()}
-                  className="scan-button"
-                >
-                  {lookupLoading ? (
-                    <Loader2 size={14} className="spin" style={{ animation: "spin 1s linear infinite" }} />
-                  ) : (
-                    <Search size={14} />
-                  )}
-                  {lookupLoading ? "looking up…" : "Look up"}
-                </button>
-              </div>
+              <FindForm
+                key={openMatchId ?? ""}
+                matchId={openMatchId ?? ""}
+                loading={linked.loading}
+                onFind={(id) =>
+                  id === openMatchId ? linked.retry() : navigate(matchCardPath("find", id))
+                }
+              />
             )}
 
             <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {error && <div className="no-matches">{error}</div>}
 
-              {matches.length > 0 && mode !== "find" && (
-              <h2>{getTitle(filters.sortBy, filters.sortDir)}</h2>
-            )}
+              {openMatchId && (
+                <LookupStatus matchId={openMatchId} lookup={linked} />
+              )}
+              {linkedMatch && matchCard(linkedMatch)}
 
-              {mode === "find" ? (
-                <>
-                  {lookupResult?.status === "processing" && (
-                    <div className="no-matches">
-                      {lookupResult.message}
-                      <button
-                        onClick={() => runLookup(true)}
-                        className="scan-button"
-                        style={{ marginLeft: 10 }}
-                      >
-                        <RefreshCw size={14} /> Retry
-                      </button>
-                    </div>
-                  )}
-                  {lookupResult?.status === "notFound" && (
-                    <div className="no-matches">No match found with id "{lookupId}".</div>
-                  )}
-                  {(lookupResult?.status === "insufficientData" || lookupResult?.status === "error") && (
-                    <div className="no-matches">
-                    <a href={`https://gex.honu.pw/match/${lookupId}`} target="_blank">
-                      {lookupResult.error}. prioritize gex processing here
-                    </a>
-                    </div>
-                  )}
-                  {!lookupResult && !lookupLoading && (
-                    <div className="no-matches">Enter a match ID above and click Look up.</div>
-                  )}
-                </>
-              ) : (
-                filtered.length === 0 &&
-                !loading &&
-                !error && (
-                  <div className="no-matches">
-                    No matches to display — scan for matches or loosen filter settings
-                  </div>
-                )
+              {filtered.length > 0 && <h2>{listTitle(filters.sortBy, filters.sortDir)}</h2>}
+
+              {mode === "find" && !openMatchId && (
+                <div className="no-matches">Enter a match ID above and click Look up.</div>
+              )}
+              {mode !== "find" && filtered.length === 0 && !openMatchId && !loading && !error && (
+                <div className="no-matches">
+                  {mode === "saved" && savedMatches.length === 0
+                    ? "No saved matches yet. Use the save icon on a match card to keep it here."
+                    : "No matches to display — scan for matches or loosen filter settings"}
+                </div>
               )}
 
-              {loading ? (
-                <MatchLoad />
-            ) : (
-              
-              (mode === "find" ? matches : filtered).map((m) => (
-                <div id={`match-${m.id}`} key={m.id}>
-                  <MatchCard
-                    match={m}
-                    analysis={m.analysis}
-                    expanded={expandedId === m.id}
-                    onToggle={() => setExpandedId(expandedId === m.id ? null : m.id)}
-                    isSaved={isMatchSaved(m.id)}
-                    onSave={() => handleSave(m)}
-                    onDelete={() => handleDelete(m.id)}
-                    spoiled={spoiled}
-                    activeTab={activeTab}
-                    onTabChange={handleTabChange}
-                  />
-                </div>
-              ))
-            )}
+              {loading ? <MatchLoad /> : filtered.map(matchCard)}
             </section>
           </div>
 
@@ -376,8 +318,8 @@ export default function App() {
             <MatchFilterSidebar
               filters={filters}
               onFiltersChange={setFilters}
-              onSearch={runLiveSearch}
-              loading={loading}
+              onSearch={handleSearch}
+              loading={scanning}
               resultTotal={resultTotal}
               spoiled={spoiled}
               onSpoiledChange={setSpoiled}
@@ -395,4 +337,132 @@ export default function App() {
       </main>
     </div>
   );
+}
+
+function ModeSwitch({ value, lastPaths }) {
+  const navigate = useNavigate();
+  return (
+    <nav className="mode-switch" aria-label="Tabs">
+      {TABS.map((tab) => (
+        <Link
+          key={tab}
+          to={`/${tab}`}
+          onClick={(e) => {
+            // Leave ctrl/middle-click (open in a new tab) to the browser. Clicking the
+            // tab you're already on goes to its start.
+            const last = lastPaths.current[tab];
+            if (tab === value || !last || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            navigate(last);
+          }}
+          className="mode-switch-button"
+          aria-current={value === tab ? "page" : undefined}
+          style={{
+            background: value === tab ? COLORS.eco : "transparent",
+            color: value === tab ? COLORS.bg : COLORS.ink,
+          }}
+        >
+          {tab.toUpperCase()}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function SavedSwitch({ units, matchCount, unitCount }) {
+  return (
+    <nav className="saved-switch" aria-label="Saved">
+      <Link to="/saved" aria-current={units ? undefined : "page"}>
+        Matches ({matchCount})
+      </Link>
+      <Link to={SAVED_UNITS_PATH} aria-current={units ? "page" : undefined}>
+        Units ({unitCount})
+      </Link>
+    </nav>
+  );
+}
+
+function FindForm({ matchId, loading, onFind }) {
+  const [value, setValue] = useState(matchId);
+  const id = value.trim();
+  return (
+    <form
+      className="option-container"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (id) onFind(id);
+      }}
+    >
+      <input
+        type="text"
+        placeholder="Match ID"
+        aria-label="Match ID"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="field-filter"
+      />
+      <button type="submit" disabled={loading || !id} className="scan-button">
+        {loading ? (
+          <Loader2 size={14} className="spin" style={{ animation: "spin 1s linear infinite" }} />
+        ) : (
+          <Search size={14} />
+        )}
+        {loading ? "looking up…" : "Look up"}
+      </button>
+    </form>
+  );
+}
+
+/** Everything a match lookup can say other than "here's the match". */
+function LookupStatus({ matchId, lookup }) {
+  if (lookup.loading) return <MatchLoad />;
+  const status = lookup.data?.status;
+  if (status === "processing") {
+    return (
+      <div className="no-matches">
+        {lookup.data.message}
+        <button onClick={lookup.retry} className="scan-button" style={{ marginLeft: 10 }}>
+          <RefreshCw size={14} /> Retry
+        </button>
+      </div>
+    );
+  }
+  if (status === "notFound") {
+    return <div className="no-matches">No match found with id &quot;{matchId}&quot;.</div>;
+  }
+  if (status === "insufficientData" || lookup.error) {
+    return (
+      <div className="no-matches">
+        <a href={`https://gex.honu.pw/match/${matchId}`} target="_blank" rel="noreferrer">
+          {lookup.data?.error ?? lookup.error}. prioritize gex processing here
+        </a>
+      </div>
+    );
+  }
+  return null;
+}
+
+function listTitle(by, dir) {
+  switch (by) {
+    case "score":
+      return dir === "desc" ? "Highest Scored Games" : "Lowest Scored Games";
+    case "startTime":
+      return dir === "desc" ? "Recent Games" : "Oldest Games";
+    case "durationMinutes":
+      return dir === "desc" ? "Longest Games" : "Shortest Games";
+    default:
+      return "Unknown Sorting";
+  }
+}
+
+/** Tab/bookmark title for the current address. */
+function pageTitle(route, openMatch) {
+  const parts = [];
+  if (route.guide) parts.push("Third-person chase cam for BAR");
+  else if (route.defName) {
+    parts.push(route.unitRef ? `${unitName(route.defName)} #${route.unitRef}` : unitName(route.defName));
+  } else if (openMatch) parts.push(`${openMatch.map} ${openMatch.playerCount}p`);
+  else if (route.units) parts.push("Saved units");
+  else parts.push({ saved: "Saved", scan: "Scan", find: "Find", micro: "Micro Radar" }[route.mode]);
+  return [...parts, "BAR Replay Radar"].join(" · ");
 }

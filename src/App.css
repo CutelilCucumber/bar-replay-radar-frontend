@@ -223,3 +223,42 @@ a {
     z-index: 15;
   }
 }
+
+/* Saved tab: matches | units. Not a .mode-switch, which is hidden in the main
+   column on mobile (the control bar carries that one). */
+.saved-switch {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--color-line);
+  font-family: "Exo 2", sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.saved-switch a {
+  padding: 8px 2px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+.saved-switch a:hover {
+  color: var(--color-ink);
+}
+.saved-switch a[aria-current="page"] {
+  color: var(--color-eco);
+  border-bottom-color: var(--color-eco);
+}
+.saved-switch a:focus-visible,
+.mode-switch-button:focus-visible {
+  outline: 2px solid var(--color-eco);
+  outline-offset: 2px;
+}
+.saved-units-page {
+  width: min(1100px, 100% - 40px);
+  margin: 0 auto 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.match-anchor {
+  scroll-margin-top: calc(var(--titlebar-h) + 8px);
+}

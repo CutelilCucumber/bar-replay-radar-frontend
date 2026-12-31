@@ -16,8 +16,13 @@
 // caching it client-side would just reintroduce staleness risk for little gain.
 // ---------------------------------------------------------------------------
 
+import { unitCardId } from "./routes.js";
+
 const SAVED_PREFIX = "saved:";
 const SAVED_INDEX_KEY = "saved:index";
+
+const SAVED_UNIT_PREFIX = "savedUnit:";
+const SAVED_UNIT_INDEX_KEY = "savedUnit:index";
 
 const PROCESSED_PREFIX = "processed:";
 const PROCESSED_INDEX_KEY = "processed:index";
@@ -73,6 +78,28 @@ function upsertIndex(storage, indexKey, id) {
 }
 
 // ---------------------------------------------------------------------------
+// Change notifications: saving happens from several places (match cards, unit
+// cards, the match inside a unit card), and the Saved tab has to follow.
+// ---------------------------------------------------------------------------
+
+const savedListeners = new Set();
+
+function notifySaved() {
+  for (const listener of savedListeners) listener();
+}
+
+/** Calls `listener` after any save/delete, here or in another browser tab. Returns unsubscribe. */
+export function onSavedChange(listener) {
+  const onStorage = (e) => (e.key === null || e.key.startsWith("saved")) && listener();
+  savedListeners.add(listener);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    savedListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Saved matches (localStorage) — manually saved by the user.
 // ---------------------------------------------------------------------------
 
@@ -103,11 +130,13 @@ export function isMatchSaved(matchID) {
 export function saveMatch(match) {
   writeRecord(localStorage, SAVED_PREFIX, match.id, match);
   upsertIndex(localStorage, SAVED_INDEX_KEY, match.id);
+  notifySaved();
 }
 
 /** Removes a saved match. No-op if it wasn't saved. */
 export function deleteSavedMatch(matchID) {
   deleteRecord(localStorage, SAVED_PREFIX, SAVED_INDEX_KEY, matchID);
+  notifySaved();
 }
 
 /** Clears all saved matches. */
@@ -116,6 +145,49 @@ export function clearSavedMatches() {
     localStorage.removeItem(SAVED_PREFIX + id);
   }
   localStorage.removeItem(SAVED_INDEX_KEY);
+  notifySaved();
+}
+
+// ---------------------------------------------------------------------------
+// Saved units (localStorage): Micro Radar cards worth filming.
+// Record: { play, savedAt, casted }, keyed by unitCardId(play).
+// ---------------------------------------------------------------------------
+
+/** All saved units, newest first. */
+export function getSavedUnits() {
+  return readIndex(localStorage, SAVED_UNIT_INDEX_KEY)
+    .map((id) => getSavedUnit(id))
+    .filter(Boolean)
+    .reverse();
+}
+
+export function getSavedUnit(cardId) {
+  return readRecord(localStorage, SAVED_UNIT_PREFIX, cardId);
+}
+
+/** Saves a unit card. Throws on quota exceeded, like saveMatch. */
+export function saveUnit(play) {
+  const id = unitCardId(play);
+  writeRecord(localStorage, SAVED_UNIT_PREFIX, id, {
+    play,
+    savedAt: new Date().toISOString(),
+    casted: false,
+  });
+  upsertIndex(localStorage, SAVED_UNIT_INDEX_KEY, id);
+  notifySaved();
+}
+
+/** Changes a saved unit's `casted` mark or refreshes its `play`. No-op if it isn't saved. */
+export function updateSavedUnit(cardId, changes) {
+  const record = getSavedUnit(cardId);
+  if (!record) return;
+  writeRecord(localStorage, SAVED_UNIT_PREFIX, cardId, { ...record, ...changes });
+  notifySaved();
+}
+
+export function deleteSavedUnit(cardId) {
+  deleteRecord(localStorage, SAVED_UNIT_PREFIX, SAVED_UNIT_INDEX_KEY, cardId);
+  notifySaved();
 }
 
 // ---------------------------------------------------------------------------

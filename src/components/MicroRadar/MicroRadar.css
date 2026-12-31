@@ -777,7 +777,7 @@
   outline-offset: 2px;
 }
 
-/* ---------------- chase cam guide (/?guide=chase-cam) ---------------- */
+/* ---------------- chase cam guide (/guide/chase-cam) ---------------- */
 .mr-guide {
   width: min(760px, 100% - 40px);
   margin: 0 auto 32px;
@@ -912,4 +912,37 @@
     width: 108px;
     white-space: normal;
   }
+}
+
+/* ---------------- saved units ---------------- */
+.mr-saved {
+  width: min(1100px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-family: "Exo 2", sans-serif;
+}
+.mr-saved-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--color-muted);
+  border: 1px dashed var(--color-line);
+  border-radius: 12px;
+}
+.mr-play {
+  scroll-margin-top: calc(var(--titlebar-h) + 8px);
+}
+.mr-action-on {
+  color: var(--color-eco);
+  border-color: color-mix(in srgb, var(--color-eco) 45%, transparent);
+  background: color-mix(in srgb, var(--color-eco) 10%, transparent);
+}
+.mr-casted-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-eco) 18%, transparent);
+  color: var(--color-eco);
+  font-size: 12px;
+  font-weight: 700;
 }

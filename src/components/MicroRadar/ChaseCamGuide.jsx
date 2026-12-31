@@ -24,18 +24,13 @@ const CONTROLS = [
   ["Ctrl + H", "Interface: minimap, HP bars and ranks → nothing → everything"],
 ];
 
-/** Standalone how-to for the chase cam widget, linkable as /?guide=chase-cam. */
+/** Standalone how-to for the chase cam widget, linkable as /guide/chase-cam. */
 export function ChaseCamGuide({ onClose }) {
   const platform = detectPlatform();
   const folders = [...FOLDERS].sort((a, b) => (b.key === platform) - (a.key === platform));
 
   useEffect(() => {
-    const previous = document.title;
-    document.title = "Third-person chase cam for BAR · Replay Radar";
     window.scrollTo(0, 0);
-    return () => {
-      document.title = previous;
-    };
   }, []);
 
   return (

@@ -1,98 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  ChevronRight,
-  ClipboardCopy,
   Crosshair,
-  ExternalLink,
   Loader2,
   MonitorPlay,
   RotateCcw,
   Search,
-  Skull,
-  X,
 } from "lucide-react";
-import { getMatch, getUnitSummary, listUnitPlays, listUnits } from "../../utils/api.js";
-import { getMapImageUrl, getUnitImageUrl } from "../../utils/mapImages.js";
+import { getUnitSummary, listUnitPlays, listUnits, loadUnitCard } from "../../utils/api.js";
+import { useLinkedCard, useScrollToCard } from "../../utils/hooks.js";
 import {
   DEFAULT_MICRO_FILTERS,
   FACTION_FILTERS,
-  LAUNCHER_DOWNLOADS,
   LAUNCHER_RELEASES_URL,
   SORTS,
-  barLaunchUrl,
-  detectPlatform,
-  isLauncherReady,
   setLauncherReady,
   factionOf,
   fmtDuration,
   fmtInt,
   fmtNum,
   fmtPct,
-  fmtTime,
-  gamemodeLabel,
-  matchFrames,
-  originLabel,
-  shotNotes,
   staticStats,
   unitName,
 } from "../../utils/microRadar.js";
-import { ChaseCamGuide } from "./ChaseCamGuide.jsx";
-import { MatchCard } from "../MatchCard/MatchCard.jsx";
-import { MatchLoad } from "../ui/MatchLoad.jsx";
 import {
-  deleteSavedMatch,
-  isMatchSaved,
-  saveMatch,
-} from "../../utils/storage.js";
+  GUIDE_PATH,
+  microPath,
+  openUnitCard,
+  unitCardId,
+  unitElementId,
+} from "../../utils/routes.js";
+import { ChaseCamGuide } from "./ChaseCamGuide.jsx";
+import { LauncherDialog } from "./LauncherDialog.jsx";
+import { PlayCard } from "./PlayCard.jsx";
+import { UnitImage } from "./UnitImage.jsx";
+import { MatchLoad } from "../ui/MatchLoad.jsx";
 import "./MicroRadar.css";
 
 const PAGE_SIZE = 25;
-
-const FALLBACK_UNIT_IMAGE =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect fill='%23333' width='64' height='64'/%3E%3Ctext x='32' y='38' font-size='10' fill='%23666' text-anchor='middle' font-family='monospace'%3E?%3C/text%3E%3C/svg%3E";
-
-function onUnitImageError(e) {
-  if (e.currentTarget.dataset.fallback === "1") return;
-  e.currentTarget.dataset.fallback = "1";
-  e.currentTarget.src = FALLBACK_UNIT_IMAGE;
-}
-
-function UnitImage({ defName, className }) {
-  return (
-    <img
-      src={getUnitImageUrl(defName)}
-      alt={unitName(defName)}
-      className={className}
-      loading="lazy"
-      onError={onUnitImageError}
-    />
-  );
-}
-
-function readUnitFromUrl() {
-  return new URLSearchParams(window.location.search).get("unit");
-}
-
-function writeUnitToUrl(defName) {
-  const url = new URL(window.location.href);
-  if (defName) url.searchParams.set("unit", defName);
-  else url.searchParams.delete("unit");
-  window.history.replaceState(null, "", url);
-}
-
-function readGuideFromUrl() {
-  return new URLSearchParams(window.location.search).has("guide");
-}
-
-function writeGuideToUrl(open) {
-  const url = new URL(window.location.href);
-  if (open) url.searchParams.set("guide", "chase-cam");
-  else url.searchParams.delete("guide");
-  window.history.replaceState(null, "", url);
-}
 
 function useDebounced(value, ms) {
   const [debounced, setDebounced] = useState(value);
@@ -108,13 +56,18 @@ function useDebounced(value, ms) {
  * had the best games — ranked by damage, kills, XP, per-unit APM, sleeping
  * time, etc. — with when it was alive, who built it, and the match it was in.
  * Built for finding third-person recording material.
+ *
+ * The URL decides which unit type and which card are open (see routes.js); sort and
+ * filters live in App so they survive a visit to another tab.
  */
-export function MicroRadar() {
+export function MicroRadar({ route, filters, onFiltersChange, savedUnits }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const selected = route.defName ?? null;
+  const openId = openUnitCard(route);
   const [unitList, setUnitList] = useState(null);
   const [indexStatus, setIndexStatus] = useState(null);
   const [unitListError, setUnitListError] = useState(null);
-  const [selected, setSelected] = useState(readUnitFromUrl);
-  const [filters, setFilters] = useState(DEFAULT_MICRO_FILTERS);
   const debouncedFilters = useDebounced(filters, 350);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -124,7 +77,6 @@ export function MicroRadar() {
   const requestKey = selected ? JSON.stringify([selected, debouncedFilters]) : null;
   const [result, setResult] = useState({ key: null, plays: [], total: null, error: null });
   const [summaryResult, setSummaryResult] = useState({ key: null, data: null });
-  const [expanded, setExpanded] = useState({ key: null, id: null });
 
   const current = result.key === requestKey;
   const loading = Boolean(requestKey) && !current;
@@ -133,14 +85,26 @@ export function MicroRadar() {
   const error = current ? result.error : null;
   const summary =
     summaryResult.key === `${selected}:${debouncedFilters.standardOnly}` ? summaryResult.data : null;
-  const expandedId = expanded.key === requestKey ? expanded.id : null;
+
+  // A link can point at a card that isn't on this page of results; show it on top.
+  const openInList = plays.some((p) => unitCardId(p) === openId);
+  const linked = useLinkedCard(openId && !loading && !openInList ? openId : null, loadUnitCard);
+  useScrollToCard(openId && unitElementId(openId));
+  const savedById = useMemo(
+    () => new Map(savedUnits.map((u) => [unitCardId(u.play), u])),
+    [savedUnits],
+  );
+
   // barradar:// link waiting on the launcher setup dialog (null = closed)
   const [pendingLaunch, setPendingLaunch] = useState(null);
-  const [guideOpen, setGuideOpen] = useState(readGuideFromUrl);
 
-  function showGuide(open) {
-    writeGuideToUrl(open);
-    setGuideOpen(open);
+  // Remember where the guide was opened from, so closing it returns there.
+  const openGuide = () => navigate(GUIDE_PATH, { state: { from: location.pathname } });
+
+  // New filters mean a new list, so close the open card along with the old one.
+  function setFilters(next) {
+    onFiltersChange(next);
+    if (openId) navigate(microPath(selected), { replace: true });
   }
 
   const { standardOnly } = debouncedFilters;
@@ -160,7 +124,6 @@ export function MicroRadar() {
   }, [standardOnly]);
 
   useEffect(() => {
-    writeUnitToUrl(selected);
     if (!selected) return;
     let cancelled = false;
     const key = `${selected}:${standardOnly}`;
@@ -218,7 +181,25 @@ export function MicroRadar() {
 
   const activeSort = SORTS.find((s) => s.key === filters.sortBy) ?? SORTS[0];
 
-  if (guideOpen) return <ChaseCamGuide onClose={() => showGuide(false)} />;
+  if (route.guide) {
+    return <ChaseCamGuide onClose={() => navigate(location.state?.from ?? microPath())} />;
+  }
+
+  const card = (play, rank) => {
+    const id = unitCardId(play);
+    return (
+      <PlayCard
+        key={id}
+        play={play}
+        rank={rank}
+        sortKey={filters.sortBy}
+        saved={savedById.get(id) ?? null}
+        onNeedLauncher={setPendingLaunch}
+        expanded={id === openId}
+        onToggle={() => navigate(id === openId ? microPath(selected) : `/micro/${id}`)}
+      />
+    );
+  };
 
   return (
     <div className="mr-grid">
@@ -227,7 +208,6 @@ export function MicroRadar() {
         error={unitListError}
         status={indexStatus}
         selected={selected}
-        onSelect={setSelected}
       />
 
       <div className="mr-main">
@@ -241,7 +221,7 @@ export function MicroRadar() {
               sleeping. Each result tells you when the unit was on the field and who
               built it, so you can load the replay and follow it in third person.
             </p>
-            <button className="mr-action mr-action-primary" onClick={() => showGuide(true)}>
+            <button className="mr-action mr-action-primary" onClick={openGuide}>
               <MonitorPlay size={13} /> How to film in third person
             </button>
           </div>
@@ -278,27 +258,19 @@ export function MicroRadar() {
               )}
             </div>
 
+            {linked.loading && <MatchLoad />}
+            {linked.error && (
+              <div className="no-matches">Couldn&apos;t open that unit: {linked.error}</div>
+            )}
+            {linked.data && <ol className="mr-play-list">{card(linked.data)}</ol>}
+
             {error && <div className="no-matches">{error}</div>}
             {loading ? (
               <MatchLoad />
             ) : plays.length === 0 && !error ? (
               <div className="no-matches">No indexed plays match these filters.</div>
             ) : (
-              <ol className="mr-play-list">
-                {plays.map((p, i) => (
-                  <PlayCard
-                    key={p.id}
-                    play={p}
-                    rank={i + 1}
-                    sortKey={filters.sortBy}
-                    onNeedLauncher={setPendingLaunch}
-                    expanded={expandedId === p.id}
-                    onToggle={() =>
-                      setExpanded({ key: requestKey, id: expandedId === p.id ? null : p.id })
-                    }
-                  />
-                ))}
-              </ol>
+              <ol className="mr-play-list">{plays.map((p, i) => card(p, i + 1))}</ol>
             )}
 
             {!loading && total != null && plays.length < total && (
@@ -311,7 +283,7 @@ export function MicroRadar() {
         )}
       </div>
 
-      <MicroFilters filters={filters} onChange={setFilters} onShowLauncherSetup={() => setPendingLaunch("")} onShowGuide={() => showGuide(true)} />
+      <MicroFilters filters={filters} onChange={setFilters} onShowLauncherSetup={() => setPendingLaunch("")} onShowGuide={openGuide} />
 
       {pendingLaunch !== null && (
         <LauncherDialog launchUrl={pendingLaunch} onClose={() => setPendingLaunch(null)} />
@@ -321,116 +293,10 @@ export function MicroRadar() {
 }
 
 // ---------------------------------------------------------------------------
-// "Watch in BAR" setup dialog
-// ---------------------------------------------------------------------------
-
-function LauncherDialog({ launchUrl, onClose }) {
-  const platform = detectPlatform();
-  const openRef = useRef(null);
-
-  useEffect(() => {
-    openRef.current?.focus();
-    const onKey = (e) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  function openInBar() {
-    setLauncherReady(true);
-    onClose();
-    if (launchUrl) window.location.href = launchUrl;
-  }
-
-  const downloads = [
-    { key: "windows", label: "Windows (.exe)", href: LAUNCHER_DOWNLOADS.windows },
-    { key: "linux", label: "Linux", href: LAUNCHER_DOWNLOADS.linux },
-  ].sort((a, b) => (b.key === platform) - (a.key === platform));
-
-  return (
-    <div className="mr-dialog-scrim" onClick={onClose}>
-      <div
-        className="mr-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mr-dialog-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button className="mr-dialog-close" onClick={onClose} aria-label="Close">
-          <X size={16} />
-        </button>
-        <h3 id="mr-dialog-title">
-          <MonitorPlay size={16} /> Watch in BAR
-        </h3>
-
-        {platform === "mobile" ? (
-          <p>
-            This opens the replay in Beyond All Reason, so it only works on the computer
-            you play BAR on. Open this page there.
-          </p>
-        ) : (
-          <>
-            <p>
-              This opens the replay in Beyond All Reason <strong>on this computer</strong>,
-              fast-forwarded to the unit with a chase cam following it. It needs BAR installed
-              here, plus the Micro Radar launcher (one-time setup):
-            </p>
-            <ol className="mr-dialog-steps">
-              <li>
-                Download the launcher:
-                <span className="mr-dialog-downloads">
-                  {downloads.map((d, i) => (
-                    <a
-                      key={d.key}
-                      href={d.href}
-                      className={`mr-action${i === 0 && platform !== "mac" ? " mr-action-primary" : ""}`}
-                    >
-                      {d.label}
-                    </a>
-                  ))}
-                </span>
-              </li>
-              <li>
-                Run it once. On Windows just double-click it; if SmartScreen warns, choose{" "}
-                <em>More info → Run anyway</em>. On Linux: <code>chmod +x</code> it, then run it
-                with <code>install</code>.
-              </li>
-              <li>Come back here and press Open in BAR.</li>
-            </ol>
-            {platform === "mac" && (
-              <p className="mr-dialog-note">There's no macOS build of the launcher yet.</p>
-            )}
-            <p className="mr-dialog-note">
-              If your system says no app can open the link, the launcher isn't installed on
-              this computer yet. Details and checksums are on the{" "}
-              <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
-                release page
-              </a>
-              .
-            </p>
-          </>
-        )}
-
-        <div className="mr-dialog-actions">
-          <button className="filter-reset-button" onClick={onClose}>
-            Cancel
-          </button>
-          {platform !== "mobile" && (
-            <button ref={openRef} className="scan-button" onClick={openInBar}>
-              <MonitorPlay size={14} />
-              {launchUrl ? "Open in BAR" : "Launcher is installed"}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Unit picker
 // ---------------------------------------------------------------------------
 
-function UnitPicker({ units, error, status, selected, onSelect }) {
+function UnitPicker({ units, error, status, selected }) {
   const [query, setQuery] = useState("");
   const [faction, setFaction] = useState("All");
 
@@ -491,9 +357,10 @@ function UnitPicker({ units, error, status, selected, onSelect }) {
         )}
         {filtered.map((u) => (
           <li key={u.defName}>
-            <button
+            <Link
+              to={microPath(u.defName)}
               className={`mr-unit-row${selected === u.defName ? " active" : ""}`}
-              onClick={() => onSelect(u.defName)}
+              aria-current={selected === u.defName ? "page" : undefined}
             >
               <UnitImage defName={u.defName} className="mr-unit-thumb" />
               <span className="mr-unit-names">
@@ -503,7 +370,7 @@ function UnitPicker({ units, error, status, selected, onSelect }) {
               <span className="mr-unit-count" title="indexed plays">
                 {u.plays.toLocaleString()}
               </span>
-            </button>
+            </Link>
           </li>
         ))}
       </ul>
@@ -590,260 +457,6 @@ function MatchupRow({ label, items }) {
         </span>
       ))}
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// One unit play
-// ---------------------------------------------------------------------------
-
-const PLAY_STATS = [
-  { key: "damageDealt", label: "Damage", fmt: (p) => fmtInt(p.damageDealt) },
-  { key: "kills", label: "Kills", fmt: (p) => `${p.kills}` },
-  { key: "killValue", label: "Kill value", fmt: (p) => `${fmtInt(p.killValue)} m` },
-  { key: "experience", label: "XP", fmt: (p) => fmtNum(p.experience, 2) },
-  { key: "apm", label: "Unit APM", fmt: (p) => (p.apm == null ? "pending" : fmtNum(p.apm)) },
-  {
-    key: "idlePct",
-    label: "Sleeping",
-    fmt: (p) => (p.idlePct == null ? "—" : `${fmtPct(p.idlePct)} · ${fmtDuration(p.idleSeconds)}`),
-  },
-  { key: "aliveSeconds", label: "Lifespan", fmt: (p) => fmtDuration(p.aliveSeconds) },
-  { key: "damagePerCost", label: "Dmg / cost", fmt: (p) => fmtNum(p.damagePerCost) },
-  { key: "damageTaken", label: "Tanked", fmt: (p) => fmtInt(p.damageTaken) },
-  { key: "distance", label: "Distance", fmt: (p) => (p.distance == null ? "—" : fmtInt(p.distance)) },
-];
-
-function PlayCard({ play, rank, sortKey, expanded, onToggle, onNeedLauncher }) {
-  const m = play.match ?? {};
-  const color = play.color ?? (play.allyTeam === "A" ? "var(--color-close)" : "var(--color-combat)");
-  const [copied, setCopied] = useState(false);
-
-  async function copyNotes(e) {
-    e.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(shotNotes(play));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-    }
-  }
-
-  return (
-    <li className={`mr-play${expanded ? " expanded" : ""}`}>
-      <button className="mr-play-summary" onClick={onToggle} aria-expanded={expanded}>
-        <div className="mr-play-media">
-          <UnitImage defName={play.defName} className="mr-play-thumb" />
-          <span className="mr-play-rank">#{rank}</span>
-        </div>
-
-        <div className="mr-play-body">
-          <div className="mr-play-who">
-            <span className="mr-play-player" style={{ color }}>
-              {play.playerName}
-            </span>
-            <span className="mr-play-meta">
-              Team {play.allyTeam} · {unitName(play.defName)} #{play.unitId}
-              {play.isCommander && " · commander"}
-            </span>
-          </div>
-
-          <Timeline play={play} />
-
-          <div className="mr-play-stats">
-            {PLAY_STATS.map((s) => (
-              <span key={s.key} className={`mr-play-stat${s.key === sortKey ? " active" : ""}`}>
-                <span className="mr-play-stat-label">{s.label}</span>
-                <span className="mr-play-stat-value">{s.fmt(play)}</span>
-              </span>
-            ))}
-          </div>
-
-          <div className="mr-play-match">
-            <span className="mr-play-map">{m.map ?? "unknown map"}</span>
-            <span>
-              {gamemodeLabel(m.gamemode)} · {m.playerCount}p · {fmtNum(m.averageOS, 1)} OS ·{" "}
-              {m.durationMin}m · score {m.score}
-            </span>
-            <span>{m.startTime ? new Date(m.startTime).toLocaleString() : ""}</span>
-          </div>
-        </div>
-
-        {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-      </button>
-
-      <div className="mr-play-actions">
-        <a
-          className="mr-action mr-action-primary"
-          href={barLaunchUrl(play)}
-          onClick={(e) => {
-            if (!isLauncherReady()) {
-              e.preventDefault();
-              onNeedLauncher(barLaunchUrl(play));
-            }
-          }}
-          title="Open this replay in Beyond All Reason, fast-forwarded to this unit with the camera locked on (needs the Micro Radar launcher)"
-        >
-          <MonitorPlay size={13} /> Watch in BAR
-        </a>
-        <button className="mr-action" onClick={copyNotes} title="Copy shot notes for recording">
-          <ClipboardCopy size={13} /> {copied ? "Copied!" : "Copy shot notes"}
-        </button>
-        <a
-          className="mr-action"
-          href={`https://www.beyondallreason.info/replays?gameId=${play.matchId}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Replay <ExternalLink size={12} />
-        </a>
-        <a className="mr-action" href={`https://gex.honu.pw/match/${play.matchId}`} target="_blank" rel="noreferrer">
-          Gex <ExternalLink size={12} />
-        </a>
-      </div>
-
-      {expanded && <PlayDetail play={play} />}
-    </li>
-  );
-}
-
-/** Match-long bar with the unit's time on the field highlighted. */
-function Timeline({ play }) {
-  const total = matchFrames(play);
-  const start = play.completedFrame;
-  const end = play.deathFrame ?? total;
-  const left = (start / total) * 100;
-  const width = Math.max(0.8, ((end - start) / total) * 100);
-  const died = play.deathFrame != null;
-
-  return (
-    <div className="mr-timeline">
-      <div className="mr-timeline-labels">
-        <span>
-          On field <strong>{fmtTime(start)}</strong> {originLabel(play)}
-        </span>
-        <span className={died ? "mr-died" : "mr-survived"}>
-          {died ? (
-            <>
-              <Skull size={12} /> {fmtTime(play.deathFrame)}
-              {play.killedByDefName && ` · ${unitName(play.killedByDefName)}`}
-              {play.killedByPlayer && ` (${play.killedByPlayer})`}
-            </>
-          ) : (
-            "survived to the end"
-          )}
-        </span>
-      </div>
-      <div className="mr-timeline-track" title={`${fmtTime(start)} → ${fmtTime(end)} of ${fmtTime(total)}`}>
-        <div className="mr-timeline-fill" style={{ left: `${left}%`, width: `${width}%` }} />
-      </div>
-    </div>
-  );
-}
-
-function PlayDetail({ play }) {
-  const [match, setMatch] = useState(null);
-  const [error, setError] = useState(null);
-  const [tab, setTab] = useState("details");
-  const [saved, setSaved] = useState(() => isMatchSaved(play.matchId));
-
-  useEffect(() => {
-    let cancelled = false;
-    getMatch(play.matchId)
-      .then((m) => !cancelled && setMatch(m))
-      .catch((e) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [play.matchId]);
-
-  return (
-    <div className="mr-play-detail">
-      <div className="mr-detail-top">
-        <PlayMiniMap play={play} />
-        <dl className="mr-detail-facts">
-          <dt>Unit ID</dt>
-          <dd>#{play.unitId}</dd>
-          <dt>Owner</dt>
-          <dd>{play.playerName} (Team {play.allyTeam})</dd>
-          <dt>Construction</dt>
-          <dd>
-            started {fmtTime(play.createdFrame)}, finished {fmtTime(play.completedFrame)}, {originLabel(play)}
-          </dd>
-          <dt>Orders</dt>
-          <dd>{play.commands == null ? "pending (command data not fetched yet)" : `${play.commands} orders · ${fmtNum(play.apm)} per minute`}</dd>
-          <dt>Best kill</dt>
-          <dd>{play.topKillDefName ? unitName(play.topKillDefName) : "—"}</dd>
-          <dt>Veterancy</dt>
-          <dd>
-            {fmtNum(play.experience, 3)} XP{play.rank ? ` · rank ${play.rank}` : ""}
-          </dd>
-        </dl>
-      </div>
-
-      {error && <div className="no-matches">{error}</div>}
-      {!match && !error && <MatchLoad />}
-      {match && (
-        <MatchCard
-          match={match}
-          analysis={match.analysis}
-          expanded
-          onToggle={() => {}}
-          isSaved={saved}
-          onSave={() => {
-            saveMatch(match);
-            setSaved(true);
-          }}
-          onDelete={() => {
-            deleteSavedMatch(match.id);
-            setSaved(false);
-          }}
-          spoiled={false}
-          activeTab={tab}
-          onTabChange={setTab}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Map with where the unit entered the field and where it died. */
-function PlayMiniMap({ play }) {
-  const [imgError, setImgError] = useState(false);
-  const m = play.match ?? {};
-  const w = m.mapWidth;
-  const h = m.mapHeight;
-  if (!w || !h) return null;
-
-  const pos = (x, z) => ({ left: `${(x / w) * 100}%`, top: `${(z / h) * 100}%` });
-  return (
-    <figure className="mr-minimap">
-      <div className="mr-minimap-frame" style={{ aspectRatio: `${w} / ${h}` }}>
-        {!imgError ? (
-          <img src={getMapImageUrl(m.mapName, m.map)} alt={`${m.map} map`} onError={() => setImgError(true)} />
-        ) : (
-          <div className="players-map-placeholder">
-            <span>Map not found</span>
-          </div>
-        )}
-        {play.builtX != null && (
-          <span className="mr-marker mr-marker-built" style={pos(play.builtX, play.builtZ)} title={`Entered the field at ${fmtTime(play.completedFrame)}`} />
-        )}
-        {play.deathX != null && (
-          <span className="mr-marker mr-marker-died" style={pos(play.deathX, play.deathZ)} title={`Died at ${fmtTime(play.deathFrame)}`}>
-            <Skull size={11} />
-          </span>
-        )}
-      </div>
-      <figcaption>
-        <span className="mr-legend mr-legend-built" /> built {play.deathX != null && (
-          <>
-            <span className="mr-legend mr-legend-died" /> died
-          </>
-        )}
-      </figcaption>
-    </figure>
   );
 }
 

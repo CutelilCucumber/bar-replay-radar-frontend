@@ -1,4 +1,5 @@
-import { sessionCacheSet, findCachedMatch } from "./storage.js";
+import { parseUnitCardId } from "./routes.js";
+import { sessionCacheSet, findCachedMatch, getSavedUnit } from "./storage.js";
 
 // VITE_REPLAY_API_URL is an opt-in override for local backend testing (e.g.
 // http://localhost:3000). Deliberately NOT VITE_API_BASE_URL — that one still
@@ -117,7 +118,9 @@ async function getJson(path, what) {
   const res = await fetch(`${API_BASE_URL}${path}`);
   if (!res.ok) {
     const body = await safeJson(res);
-    throw new Error(body?.error ?? body?.message ?? `Failed to load ${what} (${res.status})`);
+    const error = new Error(body?.error ?? body?.message ?? `Failed to load ${what} (${res.status})`);
+    error.status = res.status;
+    throw error;
   }
   return res.json();
 }
@@ -156,20 +159,58 @@ export function getMatch(matchID) {
 }
 
 /**
- * Single-match lookup for the "search by ID" flow. Checks the saved +
- * session caches first (see matchStorage.js) and only calls the backend on a
- * cache miss or when `forceRefresh` is set (e.g. from a manual retry button
- * after a 202). Successful backend lookups are cached for the session.
+ * One unit play by its card id (see routes.js), for opening a link to it. A saved copy
+ * is used if there is one. The API has no single-play endpoint, so this narrows the
+ * unit's plays down to the match's exact start time instead.
  */
-export async function lookupMatch(matchID, { forceRefresh = false } = {}) {
-  if (!forceRefresh) {
+export async function loadUnitCard(cardId, { fresh = false } = {}) {
+  const saved = fresh ? null : getSavedUnit(cardId);
+  if (saved) return saved.play;
+
+  const { defName, matchId, unitId, lifeIndex } = parseUnitCardId(cardId);
+  const { startTime } = await getMatch(matchId);
+  const { plays } = await listUnitPlays(defName, {
+    startTimeAfter: startTime,
+    startTimeBefore: startTime,
+    onePerMatch: false,
+    standardOnly: false,
+    limit: 100,
+  });
+  const play = plays.find(
+    (p) => p.matchId === matchId && p.unitId === unitId && (p.lifeIndex ?? 0) === lifeIndex,
+  );
+  if (!play) throw new Error("This unit isn't in the index.");
+  return play;
+}
+
+/**
+ * One match by ID, for the Find tab and for links to a match card. Checks the saved +
+ * session caches, then stored matches, and only then asks the backend to analyze it.
+ * `retry` skips the caches (the retry button after a 202). Resolves to the same
+ * { status, ... } shapes as requestAnalysis.
+ */
+export async function lookupMatch(matchID, { retry = false } = {}) {
+  if (!retry) {
     const cached = findCachedMatch(matchID);
     if (cached) return { status: "ready", match: cached };
   }
 
-  const result = await requestAnalysis(matchID);
-  if (result.status === "ready") {
-    sessionCacheSet(result.match);
+  let match = await getStoredMatch(matchID);
+  if (!match) {
+    const result = await requestAnalysis(matchID);
+    if (result.status !== "ready") return result;
+    // The analyze response is the raw database row; the card needs the record shape.
+    match = await getMatch(matchID);
   }
-  return result;
+  sessionCacheSet(match);
+  return { status: "ready", match };
+}
+
+async function getStoredMatch(matchID) {
+  try {
+    return await getMatch(matchID);
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
 }
