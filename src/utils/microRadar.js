@@ -114,14 +114,14 @@ export function gamemodeLabel(gamemode) {
 
 // Micro Radar launcher (tools/micro-radar-launcher): handles barradar:// links by
 // downloading the replay, launching BAR, and jumping/locking the camera to the unit.
-export const LAUNCHER_RELEASES_URL =
-  "https://github.com/CutelilCucumber/bar-replay-radar-frontend/releases/latest";
+// The files are served from public/downloads/, filled by the launcher's build.sh.
 export const LAUNCHER_DOWNLOADS = {
-  windows: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher.exe`,
-  linux: `${LAUNCHER_RELEASES_URL}/download/micro-radar-launcher-linux-amd64`,
+  windows: "/downloads/micro-radar-launcher.exe",
+  linux: "/downloads/micro-radar-launcher-linux-amd64",
 };
+export const CHECKSUMS_DOWNLOAD = "/downloads/SHA256SUMS";
 // The chase cam on its own, for people who install it by hand (ChaseCamGuide).
-export const WIDGET_DOWNLOAD = `${LAUNCHER_RELEASES_URL}/download/micro_radar_jump.lua`;
+export const WIDGET_DOWNLOAD = "/downloads/micro_radar_jump.lua";
 
 // Browsers can't tell whether a custom-scheme handler is installed; an unhandled
 // barradar:// link just produces an OS error ("no apps installed that can open

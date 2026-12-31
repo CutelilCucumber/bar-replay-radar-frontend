@@ -3,8 +3,8 @@ local widget = widget ---@type Widget
 --[[
 Micro Radar Jump — companion widget for Replay Radar's Micro Radar.
 
-1) Jump: when a replay is opened through micro-radar-launcher (the "Watch in BAR" button
-   on replay.briansonderen.com), the launcher writes LuaUI/Config/micro_radar_target.lua
+1) Jump: when a replay is opened through micro-radar-launcher (Replay Radar's
+   "Watch in BAR" button), the launcher writes LuaUI/Config/micro_radar_target.lua
    describing which unit to watch. This widget checks it's the right replay, fast-forwards
    with the engine's `skip f<frame>`, selects the unit, starts the chase cam and pauses.
    Each target is used once (its token is remembered), so re-opening the replay later from
@@ -42,7 +42,7 @@ function widget:GetInfo()
 	}
 end
 
-local WIDGET_VERSION = "1.0.3"
+local WIDGET_VERSION = "1.0.4"
 local TARGET_FILE = "LuaUI/Config/micro_radar_target.lua"
 -- Diagnostics: this session's log, flushed line by line so it survives a hang or a
 -- killed game (infolog.txt is buffered and overwritten on the next launch). The

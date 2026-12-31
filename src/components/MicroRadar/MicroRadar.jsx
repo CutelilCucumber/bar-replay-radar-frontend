@@ -15,7 +15,6 @@ import { useLinkedCard, useScrollToCard } from "../../utils/hooks.js";
 import {
   DEFAULT_MICRO_FILTERS,
   FACTION_FILTERS,
-  LAUNCHER_RELEASES_URL,
   SORTS,
   setLauncherReady,
   factionOf,
@@ -622,9 +621,9 @@ function MicroFilters({ filters, onChange, onShowLauncherSetup, onShowGuide }) {
         </h4>
         <p>
           One-time setup: download the{" "}
-          <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
+          <button className="mr-link-button" onClick={onShowLauncherSetup}>
             Micro Radar launcher
-          </a>{" "}
+          </button>{" "}
           and run it once. After that, <strong>Watch in BAR</strong> downloads the replay,
           opens it, fast-forwards to the unit and pauses with a third-person chase cam
           that turns toward whatever the unit is shooting or heading for.

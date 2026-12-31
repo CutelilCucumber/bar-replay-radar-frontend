@@ -45,13 +45,13 @@ import (
 var widgetSource []byte
 
 const (
-	version        = "1.0.3"
+	version        = "1.0.4"
 	scheme         = "barradar"
 	replayAPI      = "https://api.bar-rts.com/replays/"
 	replayStorage  = "https://storage.uk.cloud.ovh.net/v1/AUTH_10286efc0d334efd917d476d7183232e/BAR/demos/"
 	widgetFileName = "micro_radar_jump.lua"
 	targetRelPath  = "LuaUI/Config/micro_radar_target.lua"
-	userAgent      = "micro-radar-launcher/" + version + " (Replay Radar; discord: cutelilcucumber)"
+	userAgent      = "micro-radar-launcher/" + version + " (Replay Radar; https://bar-replay-radar.vercel.app)"
 	fps            = 30
 )
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ClipboardCopy, Download, MonitorPlay } from "lucide-react";
-import { LAUNCHER_RELEASES_URL, WIDGET_DOWNLOAD, detectPlatform } from "../../utils/microRadar.js";
+import { WIDGET_DOWNLOAD, detectPlatform } from "../../utils/microRadar.js";
 
 const FOLDERS = [
   {
@@ -50,7 +50,7 @@ export function ChaseCamGuide({ onClose }) {
       <ol className="mr-guide-steps">
         <li>
           <h4>Download the widget</h4>
-          <a className="scan-button mr-guide-download" href={WIDGET_DOWNLOAD}>
+          <a className="scan-button mr-guide-download" href={WIDGET_DOWNLOAD} download>
             <Download size={14} /> micro_radar_jump.lua
           </a>
           {platform === "mobile" && (
@@ -106,11 +106,9 @@ export function ChaseCamGuide({ onClose }) {
         <MonitorPlay size={13} /> Pick a unit
       </button>
       <p className="mr-guide-hint">
-        Want replays to open at the right moment for you? The optional{" "}
-        <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
-          Micro Radar launcher
-        </a>{" "}
-        adds that, and installs this widget too.
+        Want replays to open at the right moment for you? Press <strong>Watch in BAR</strong> on
+        any unit card. The first time, it shows you how to install the optional launcher, which
+        includes this widget.
       </p>
 
       <h3>Recording tips</h3>

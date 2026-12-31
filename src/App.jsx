@@ -331,8 +331,7 @@ function ReplayRadar({ route }) {
         )}
 
         <footer className="scoring-tooltip">
-          a tool by{" "}
-          <a href="https://github.com/CutelilCucumber">Gldneye</a>
+          a tool by Gldneye
         </footer>
       </main>
     </div>

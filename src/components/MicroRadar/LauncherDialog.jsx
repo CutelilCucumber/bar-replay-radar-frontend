@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { MonitorPlay, X } from "lucide-react";
 import {
+  CHECKSUMS_DOWNLOAD,
   LAUNCHER_DOWNLOADS,
-  LAUNCHER_RELEASES_URL,
   detectPlatform,
   setLauncherReady,
 } from "../../utils/microRadar.js";
@@ -66,6 +66,7 @@ export function LauncherDialog({ launchUrl, onClose }) {
                     <a
                       key={d.key}
                       href={d.href}
+                      download
                       className={`mr-action${i === 0 && platform !== "mac" ? " mr-action-primary" : ""}`}
                     >
                       {d.label}
@@ -85,9 +86,9 @@ export function LauncherDialog({ launchUrl, onClose }) {
             )}
             <p className="mr-dialog-note">
               If your system says no app can open the link, the launcher isn't installed on
-              this computer yet. Details and checksums are on the{" "}
-              <a href={LAUNCHER_RELEASES_URL} target="_blank" rel="noreferrer">
-                release page
+              this computer yet. To verify a download, compare it with the{" "}
+              <a href={CHECKSUMS_DOWNLOAD} download="SHA256SUMS.txt">
+                checksums
               </a>
               .
             </p>

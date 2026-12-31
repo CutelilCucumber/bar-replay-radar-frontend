@@ -6,7 +6,7 @@ opens it in Beyond All Reason, fast-forwards to the unit and locks the camera on
 ## For users
 
 1. Download `micro-radar-launcher.exe` (Windows) or `micro-radar-launcher-linux-amd64`
-   from the latest release.
+   from Replay Radar (*Watch in BAR* on any Micro Radar unit card offers it).
 2. Run it once (double-click on Windows; `./micro-radar-launcher-linux-amd64 install` on Linux).
    It finds your BAR folder, installs the **Micro Radar Jump** widget, and registers
    `barradar://` links. It copies itself to `%LOCALAPPDATA%\ReplayRadar\` / `~/.local/bin/`,
