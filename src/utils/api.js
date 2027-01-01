@@ -214,3 +214,20 @@ async function getStoredMatch(matchID) {
     throw e;
   }
 }
+
+/**
+ * Each player's OpenSkill rating going into a match: Map of teamID -> { os, uncertainty }.
+ * Our API doesn't store these, so they come from BAR's own public replay API. teamID is
+ * the key because it's the one id both sides share.
+ */
+export async function getPlayerRatings(matchID) {
+  const res = await fetch(`https://api.bar-rts.com/replays/${encodeURIComponent(matchID)}`);
+  if (!res.ok) throw new Error(`Failed to load player ratings (${res.status})`);
+  const { AllyTeams = [] } = await res.json();
+  const ratings = new Map();
+  for (const player of AllyTeams.flatMap((ally) => ally.Players ?? [])) {
+    const os = Number.parseFloat(String(player.skill ?? "").replace(/[^\d.-]/g, "")); // "[34.78]"
+    if (Number.isFinite(os)) ratings.set(player.teamId, { os, uncertainty: player.skillUncertainty });
+  }
+  return ratings;
+}

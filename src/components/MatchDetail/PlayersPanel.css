@@ -77,7 +77,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  flex: 0 1 220px;
+  flex: 0 1 250px;
   min-width: 180px;
 }
 
@@ -95,6 +95,9 @@
   border-left: 3px solid var(--color-line);
   padding-left: 8px;
   margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 .roster-list {
   list-style: none;
@@ -115,6 +118,14 @@
   height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+.roster-os {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-muted);
 }
 .roster-name {
   font-size: 13px;

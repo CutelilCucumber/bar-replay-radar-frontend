@@ -1,10 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getPlayerRatings } from "../../utils/api.js";
 import { COLORS } from "../../utils/globalVars.js";
 import { getMapImageUrl } from "../../utils/mapImages.js";
 import "./PlayersPanel.css";
 
 export function PlayersPanel({ match }) {
   const [imgError, setImgError] = useState(false);
+  const [ratings, setRatings] = useState(null); // teamID -> { os, uncertainty }, null until loaded
+
+  useEffect(() => {
+    let cancelled = false;
+    getPlayerRatings(match.id)
+      .then((r) => !cancelled && setRatings(r))
+      .catch(() => {}); // the roster is still useful without ratings
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id]);
 
   const teams = [
     {
@@ -140,6 +152,7 @@ export function PlayersPanel({ match }) {
                   style={{ borderLeftColor: team.color }}
                 >
                   {team.label}
+                  <TeamAverage positions={team.positions} ratings={ratings} />
                 </div>
                 <ul className="roster-list">
                   {team.positions.map((p, i) => {
@@ -153,6 +166,7 @@ export function PlayersPanel({ match }) {
                         <span className="roster-name" style={{ color }}>
                           {p.playerName}
                         </span>
+                        <PlayerRating rating={ratings?.get(p.teamID)} />
                       </li>
                     );
                   })}
@@ -164,4 +178,25 @@ export function PlayersPanel({ match }) {
     </div>
     </>
   );
+}
+
+/** Whole numbers, like BAR's lobby; the exact rating is in the tooltip. */
+function PlayerRating({ rating }) {
+  if (!rating) return null;
+  const { os, uncertainty } = rating;
+  return (
+    <span
+      className="roster-os"
+      title={`OpenSkill rating ${os}${uncertainty != null ? ` ± ${uncertainty}` : ""}`}
+    >
+      {Math.round(os)} OS
+    </span>
+  );
+}
+
+function TeamAverage({ positions, ratings }) {
+  const known = positions.map((p) => ratings?.get(p.teamID)?.os).filter((os) => os != null);
+  if (known.length < 2) return null;
+  const average = known.reduce((sum, os) => sum + os, 0) / known.length;
+  return <span className="roster-os">avg {Math.round(average)} OS</span>;
 }
